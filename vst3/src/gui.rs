@@ -45,6 +45,9 @@ const BUTTON: Color32 = Color32::from_rgb(34, 34, 40);
 const LED_THRESHOLDS_DBFS: [f32; 12] =
     [-30.0, -27.0, -24.0, -21.0, -18.0, -15.0, -12.0, -9.0, -6.0, -3.0, 0.0, 3.0];
 
+/// The red tip of the needle, as a fraction of its length: the Add-On's 26 units of 141.
+const NEEDLE_TIP_FRACTION: f32 = 26.0 / 141.0;
+
 pub struct MeterGui {
     open: Option<Open>,
     params: Arc<MeterParams>,
@@ -170,6 +173,19 @@ pub fn draw(
         let colour = if lit { lit_colour } else { darken(colour) };
         painter.rect_filled(bar(506.0, y - 13.0, 46.0, 14.0), CornerRadius::same(3), colour);
     }
+    // The scale, as on the Add-On's ladder: the three marked levels beside their LEDs.
+    for label in [-24.0_f32, -12.0, 0.0] {
+        if let Some(index) = LED_THRESHOLDS_DBFS.iter().position(|t| *t == label) {
+            let y = 262.0 - index as f32 * 20.0 - 6.0;
+            painter.text(
+                at(558.0, y),
+                Align2::LEFT_CENTER,
+                format!("{label:.0}"),
+                FontId::proportional(9.0 * scale),
+                Color32::from_rgb(146, 146, 152),
+            );
+        }
+    }
 
     // ---- readout: a classic orange 7-segment display, as the Add-On has --------------------
     let (value_db, unit) = match mode {
@@ -248,7 +264,7 @@ pub fn draw(
         Align2::CENTER_CENTER,
         "YAZATA'S METER",
         FontId::proportional(12.0 * scale),
-        Color32::from_rgb(110, 110, 118),
+        Color32::WHITE,
     );
 
     // ---- the maker's link: hover shows a hand and an underline; a click asks to open it -----
@@ -422,11 +438,18 @@ fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool)
         painter.text(text_pos, Align2::CENTER_CENTER, label, FontId::proportional(9.0 * scale), INK);
     }
 
-    // The needle, from the pivot towards the scale.
+    // The needle: a dark body with the red tip of the tape-machine movements, the last ~18% of
+    // its length — the Add-On's needle has the same 26-of-141 red tip. On an overload the tip
+    // brightens, as the Add-On's `.face.clip` does.
     let angle = vu::needle_deg(vu_db.clamp(-40.0, 12.0));
-    let tip = pivot + angle_at(angle) * (radius + 2.0 * scale);
-    let tail = pivot - angle_at(angle) * (radius * 0.16);
-    painter.line_segment([tail, tip], Stroke::new(2.0 * scale, if over { RED } else { INK }));
+    let direction = angle_at(angle);
+    let length = radius + 2.0 * scale;
+    let body_end = pivot + direction * (length * (1.0 - NEEDLE_TIP_FRACTION));
+    let tip = pivot + direction * length;
+    let tail = pivot - direction * (radius * 0.16);
+    painter.line_segment([tail, body_end], Stroke::new(1.9 * scale, INK));
+    let tip_colour = if over { Color32::from_rgb(255, 90, 80) } else { RED };
+    painter.line_segment([body_end, tip], Stroke::new(2.6 * scale, tip_colour));
     painter.circle_filled(pivot, 5.0 * scale, ALU_HI);
     painter.circle_filled(pivot, 2.0 * scale, INK);
 }
@@ -643,5 +666,31 @@ mod tests {
         let actions = actions_over_a_click(Pos2::new(589.0, 172.0));
         assert_eq!(actions[1], Action::Calibration(-19.0), "{actions:?}");
         assert_eq!(actions.iter().filter(|a| **a != Action::None).count(), 1, "{actions:?}");
+    }
+
+    #[test]
+    fn the_ladder_has_a_scale_and_the_title_is_white() {
+        let shared = Shared::default();
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
+        let mut output = ctx.run_ui(input, |ui| {
+            let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
+            draw(&painter, response.rect, &shared, -18.0, MODE_VU, None);
+        });
+        output.textures_delta.clear();
+        let mut texts: Vec<(String, Option<Color32>)> = Vec::new();
+        for clipped in output.shapes {
+            if let egui::Shape::Text(text) = clipped.shape {
+                let colour = text
+                    .override_text_color
+                    .or_else(|| text.galley.job.sections.first().map(|s| s.format.color));
+                texts.push((text.galley.text().to_string(), colour));
+            }
+        }
+        let colour_of = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, c)| *c);
+        assert!(colour_of("-24").is_some(), "the ladder has no -24 label: {texts:?}");
+        assert!(colour_of("-12").is_some(), "the ladder has no -12 label: {texts:?}");
+        assert_eq!(colour_of("YAZATA'S METER"), Some(Some(Color32::WHITE)), "the title is not white");
     }
 }

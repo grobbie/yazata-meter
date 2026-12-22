@@ -43,8 +43,17 @@ pub const ATTENUATION_LINEAR: f32 = 0.25;
 pub const ATTENUATION_INVERSE: f32 = 4.0;
 
 /// A level held in the attenuated domain, in dBTP.
+///
+/// The clamp is the fix for a real defect: multiplying by [`ATTENUATION_INVERSE`] overflows for any
+/// level above `f32::MAX / 4`, and the dB conversion folds a non-finite magnitude to the silence
+/// floor — so an overload a few dB past full scale read as **-120 dBTP**, silence, while the sample
+/// peak beside it read correctly. Clamping to the largest level whose conversion stays finite makes
+/// an overload read as an overload. Every level a real signal reaches is far below the clamp, so
+/// ordinary readings are bit-for-bit what they were.
 fn attenuated_to_dbtp(linear: f32) -> f32 {
-    scale::linear_to_dbfs(linear * ATTENUATION_INVERSE)
+    let magnitude = if linear.is_finite() { linear.abs() } else { f32::MAX };
+    let largest_representable = f32::MAX / ATTENUATION_INVERSE;
+    scale::linear_to_dbfs(magnitude.min(largest_representable) * ATTENUATION_INVERSE)
 }
 
 /// At and above this rate no oversampling is needed.
@@ -190,6 +199,8 @@ impl TruePeakMeter {
                     accumulator += taps[i] * history[i];
                 }
                 accumulator += taps[PHASE_TAPS - 1] * sample;
+                // No clamp on the way in: `attenuated_to_dbtp` saturates on the way out, which is
+                // where the overflow that actually broke a reading happened.
                 let magnitude = accumulator.abs();
                 if magnitude > self.peak[channel] {
                     self.peak[channel] = magnitude;
@@ -445,5 +456,32 @@ mod tests {
         let dbtp = meter.peak_dbtp();
         assert!(close(dbtp, 20.0 * 1.1f32.log10(), 0.05), "overload read {dbtp} dBTP");
         assert!(dbtp > 0.0);
+    }
+
+    #[test]
+    fn an_overload_saturates_instead_of_reading_as_silence() {
+        // A review found this. The mechanism, measured before it was fixed: the oversampled level
+        // for a sample at `f32::MAX` is about 8.5e37, which is finite — but the dB conversion
+        // multiplies by ATTENUATION_INVERSE on the way out, so 8.5e37 * 4 overflows to infinity,
+        // and the conversion folds a non-finite magnitude to the silence floor. An overload a few
+        // dB past full scale therefore read as -120 dBTP: the worst answer a peak meter can give.
+        let mut overloaded = TruePeakMeter::new(1, 48_000);
+        let samples = vec![f32::MAX; 64];
+        overloaded.add_interleaved(&samples, 64);
+        let dbtp = overloaded.peak_dbtp();
+        assert!(dbtp > 0.0, "an overload read as {dbtp} dBTP");
+        assert!(overloaded.sample_peak_dbfs() > 700.0, "{}", overloaded.sample_peak_dbfs());
+        // The true peak is never below the sample peak, which that defect had inverted.
+        assert!(dbtp >= overloaded.sample_peak_dbfs() - 0.01);
+
+        // And the clamp leaves ordinary signals exactly as they were: a full-scale sine at a
+        // quarter of the sample rate still reads within a hundredth of a dB of full scale.
+        let mut normal = TruePeakMeter::new(1, 48_000);
+        let sine: Vec<f32> = (0..4_096)
+            .map(|n| 0.999 * (std::f32::consts::TAU * 0.25 * n as f32).sin())
+            .collect();
+        normal.add_interleaved(&sine, 4_096);
+        let ordinary = normal.peak_dbtp();
+        assert!(ordinary > -1.0 && ordinary <= 0.1, "a full-scale sine read {ordinary} dBTP");
     }
 }

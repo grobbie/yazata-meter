@@ -44,6 +44,18 @@ export function primaryScanPath(sessionUid: string): string {
 
 export const SCAN_FILE_NAME = 'yzm-truepeak-scan.wav';
 
+/**
+ * The longest render the scanner will measure.
+ *
+ * The whole render is downloaded, decoded and measured synchronously on the page's thread, so this
+ * is really a bound on how long the panel can be unresponsive: at 44.1 kHz stereo this is about
+ * 26 M frames (210 MB of float samples, a second or two of DSP). It exists because a review pointed
+ * out that an unbounded render — a very long session, or a corrupt header claiming one — would lock
+ * LUNA's view with no way out but waiting. A session longer than this is refused with a message
+ * rather than attempted.
+ */
+export const MAX_RENDER_SECONDS = 600;
+
 export type ScanStage = 'rendering' | 'reading' | 'measuring' | 'done';
 
 export interface ScanProgress {
@@ -167,7 +179,13 @@ export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeak
   }
 
   report({ stage: 'reading', detail: 'reading the render' });
-  const audio = decodeWav(await readBytes(url));
+  const audio = decodeWav(
+    await readBytes(url),
+    // The panel downloads and measures this render on its own thread, so what it will accept is
+    // bounded by what it can do without freezing LUNA's view: this core's channel count, and a
+    // documented length. Both are enforced by the reader before it allocates.
+    { maxChannels: 8, maxSeconds: MAX_RENDER_SECONDS },
+  );
 
   if (audio.channels > 8) {
     throw new Error(`the render has ${audio.channels} channels, more than this core meters`);

@@ -117,4 +117,23 @@ describe('the WAV reader', () => {
     new DataView(bogus).setUint16(44, 7, true); // sub-format: 7 is not a wave format we can read
     expect(() => decodeWav(bogus)).toThrow();
   });
+
+  it('refuses more channels than the caller will measure, before allocating', () => {
+    // A scan measures at most 8 channels, so a wider render should be refused by its header rather
+    // than decoded (up to 32 channels of allocation) and rejected afterwards.
+    const wide = buildWav({ samples: new Array(12 * 8).fill(0.1), channels: 12 });
+    expect(() => decodeWav(wide, { maxChannels: 8 })).toThrow(/12 channels/);
+    // The same file is readable when the caller will take that many channels.
+    expect(decodeWav(wide).channels).toBe(12);
+  });
+
+  it('refuses a render longer than the caller will measure', () => {
+    // The bound is what keeps a huge render from being downloaded, decoded and measured on the
+    // panel's thread with no way out.
+    const wav = buildWav({ samples: new Array(48_000 * 2 * 2).fill(0.1), channels: 2, sampleRate: 48_000 });
+    expect(() => decodeWav(wav, { maxSeconds: 1 })).toThrow(/longer than the 1 s/);
+    expect(decodeWav(wav, { maxSeconds: 2 }).frames).toBe(48_000 * 2);
+    // Without a limit the reader's own bound applies, which is far longer.
+    expect(decodeWav(wav).frames).toBe(48_000 * 2);
+  });
 });

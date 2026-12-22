@@ -135,6 +135,12 @@ function buildWasmCore(exports: Record<string, unknown>): MeterCore {
   const markCount = wasm.yzm_scale_mark_count();
   const scaleMarks = Array.from({ length: markCount }, (_, index) => wasm.yzm_scale_mark(index));
   const transferBytes = TRANSFER_FRAMES * TRANSFER_CHANNELS * Float32Array.BYTES_PER_ELEMENT;
+  // The core clamps channels to 1..=max. The shim clamps to the same range so that the two sides
+  // can never disagree about how wide a frame is — a disagreement would not read out of bounds,
+  // but it would misalign frames and report a wrong measurement.
+  const maxChannels = wasm.yzm_max_channels();
+  const clampChannels = (channels: number): number =>
+    Number.isFinite(channels) ? Math.min(Math.max(1, Math.floor(channels)), maxChannels) : 1;
 
   return {
     source: 'wasm',
@@ -154,17 +160,31 @@ function buildWasmCore(exports: Record<string, unknown>): MeterCore {
     scaleMarks,
     redBand: { from: wasm.yzm_red_band_from(), to: wasm.yzm_red_band_to() },
     createVuBank: (channels, updateMs) => {
-      const handle = wasm.yzm_vu_new(channels, updateMs);
+      const width = clampChannels(channels);
+      const handle = wasm.yzm_vu_new(width, updateMs);
       if (handle === 0) throw new Error('yzm_vu_new returned null');
+      // Every method checks `freed` first, and `dispose` is idempotent. Freeing a handle twice
+      // would run `Box::from_raw` on a dead pointer and corrupt the wasm heap, taking the panel's
+      // metering with it; calling in after disposal would read a freed box. The true-peak handle
+      // below has had this guard from the start — this one had not, which a review caught.
+      let freed = false;
       return {
-        step: (channel, level, dtMs) => wasm.yzm_vu_step(handle, channel, level, dtMs),
-        dbfs: (channel) => wasm.yzm_vu_dbfs(handle, channel),
-        reset: () => wasm.yzm_vu_reset(handle),
-        dispose: () => wasm.yzm_vu_free(handle),
+        step: (channel, level, dtMs) =>
+          freed ? 0 : wasm.yzm_vu_step(handle, channel, level, dtMs),
+        dbfs: (channel) => (freed ? Number.NEGATIVE_INFINITY : wasm.yzm_vu_dbfs(handle, channel)),
+        reset: () => {
+          if (!freed) wasm.yzm_vu_reset(handle);
+        },
+        dispose: () => {
+          if (freed) return;
+          freed = true;
+          wasm.yzm_vu_free(handle);
+        },
       };
     },
     createTruePeakMeter: (channels, sampleRate) => {
-      const handle = wasm.yzm_true_peak_new(channels, sampleRate);
+      const width = clampChannels(channels);
+      const handle = wasm.yzm_true_peak_new(width, sampleRate);
       if (handle === 0) throw new Error('yzm_true_peak_new returned null');
       // One transfer buffer for the meter's whole life: bounded memory, no per-block allocation.
       const buffer = wasm.yzm_buf_alloc(transferBytes);
@@ -178,17 +198,22 @@ function buildWasmCore(exports: Record<string, unknown>): MeterCore {
           if (disposed) return Number.NEGATIVE_INFINITY;
           // Copy at most what the transfer buffer holds, and report the frame count that
           // actually fits: passing the requested count with fewer bytes staged would have the
-          // core read past what was copied.
+          // core read past what was copied. `width`, not the raw argument, keeps this arithmetic
+          // and the core's own channel clamp in step.
           const capacity = TRANSFER_FRAMES * TRANSFER_CHANNELS;
-          const samples = Math.min(interleaved.length, frames * channels, capacity);
-          const staged = Math.floor(samples / channels);
+          const wanted = Number.isFinite(frames) && frames > 0 ? Math.floor(frames) : 0;
+          const samples = Math.min(interleaved.length, wanted * width, capacity);
+          const staged = Math.floor(samples / width);
           if (staged <= 0) return Number.NEGATIVE_INFINITY;
           new Float32Array(wasm.memory.buffer, buffer, samples).set(interleaved.subarray(0, samples));
           return wasm.yzm_true_peak_add(handle, buffer, staged, samples * Float32Array.BYTES_PER_ELEMENT);
         },
-        dbtp: () => wasm.yzm_true_peak_dbtp(handle),
-        samplePeakDbfs: () => wasm.yzm_true_peak_sample_dbfs(handle),
-        oversampled: () => wasm.yzm_true_peak_oversampled(handle) === 1,
+        // Reading after disposal would dereference a freed box, so every accessor answers from
+        // here rather than reaching into the core.
+        dbtp: () => (disposed ? Number.NEGATIVE_INFINITY : wasm.yzm_true_peak_dbtp(handle)),
+        samplePeakDbfs: () =>
+          disposed ? Number.NEGATIVE_INFINITY : wasm.yzm_true_peak_sample_dbfs(handle),
+        oversampled: () => !disposed && wasm.yzm_true_peak_oversampled(handle) === 1,
         dispose: () => {
           if (disposed) return;
           disposed = true;

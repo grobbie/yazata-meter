@@ -66,7 +66,17 @@ function describeFormat(view: DataView, fmtOffset: number, fmtSize: number): { f
  * Decodes a WAV file. Throws with a readable message for anything it will not read; the caller
  * decides what to tell the user.
  */
-export function decodeWav(bytes: ArrayBuffer): DecodedAudio {
+export interface DecodeLimits {
+  /** Refuse a file claiming more channels than this, before allocating for it. */
+  maxChannels?: number;
+  /**
+   * Refuse a file longer than this. The scanner downloads and measures a render on the main
+   * thread, so the length of a file it will accept is a bound on how long the panel can freeze.
+   */
+  maxSeconds?: number;
+}
+
+export function decodeWav(bytes: ArrayBuffer, limits: DecodeLimits = {}): DecodedAudio {
   if (bytes.byteLength < 44) throw new Error('the file is too small to be a WAV');
   const view = new DataView(bytes);
 
@@ -115,14 +125,27 @@ export function decodeWav(bytes: ArrayBuffer): DecodedAudio {
 
   if (format === undefined) throw new Error('the WAV has no format chunk');
   if (dataOffset < 0) throw new Error('the WAV has no data chunk');
-  if (channels < 1 || channels > LIMITS.maxChannels) throw new Error(`the WAV claims ${channels} channels`);
+  const channelLimit = Math.min(limits.maxChannels ?? LIMITS.maxChannels, LIMITS.maxChannels);
+  if (channels < 1 || channels > channelLimit) {
+    throw new Error(`the WAV claims ${channels} channels, more than the ${channelLimit} allowed here`);
+  }
   if (sampleRate < LIMITS.minSampleRate || sampleRate > LIMITS.maxSampleRate) {
     throw new Error(`the WAV claims a sample rate of ${sampleRate} Hz`);
   }
 
+  // The length bound is applied here, before the sample buffer exists: a header promising more
+  // audio than the caller will measure is refused rather than allocated and then rejected.
+  const frameLimit = Math.min(
+    limits.maxSeconds === undefined ? LIMITS.maxFrames : Math.floor(limits.maxSeconds * sampleRate),
+    LIMITS.maxFrames,
+  );
   const bytesPerFrame = bytesPerSample * channels;
-  const frames = Math.min(Math.floor(dataBytes / bytesPerFrame), LIMITS.maxFrames);
+  const frames = Math.min(Math.floor(dataBytes / bytesPerFrame), frameLimit);
   if (frames <= 0) throw new Error('the WAV contains no audio frames');
+  if (Math.floor(dataBytes / bytesPerFrame) > frameLimit) {
+    const seconds = Math.floor(frameLimit / sampleRate);
+    throw new Error(`the render is longer than the ${seconds} s this scans`);
+  }
 
   const samples = new Float32Array(frames * channels);
   for (let frame = 0; frame < frames; frame += 1) {

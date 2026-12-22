@@ -313,7 +313,8 @@ describe('the true-peak scan', () => {
     for (let frame = 0; frame < frames; frame += 1) {
       for (let channel = 0; channel < 12; channel += 1) samples.push(0.1);
     }
-    await expect(scan({ audio: { samples, channels: 12 } })).rejects.toThrow(/more than this core meters/);
+    // The reader refuses it from its header, before allocating for it.
+    await expect(scan({ audio: { samples, channels: 12 } })).rejects.toThrow(/12 channels/);
   });
 
   it('does not touch the network or the filesystem', async () => {

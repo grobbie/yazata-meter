@@ -2,7 +2,7 @@
 //
 // `npm test` runs these in node, which can compile the same wasm module LUNA's web view loads.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { loadCore } from '../src/core/core';
 
 const wasmBytes = readFileSync(new URL('../yazata_meter_core.wasm', import.meta.url));
@@ -114,5 +114,73 @@ describe('the core', () => {
     // A second true-peak implementation would be a second thing to verify, and the scan is an
     // offline convenience: without the artifact the panel says so instead of guessing.
     expect(() => fallback.createTruePeakMeter(2, 48000)).toThrow(/wasm/);
+  });
+});
+
+// A review found that the VU bank's handle had no disposal guard while the true-peak handle did,
+// so a second dispose would free the same box twice — heap corruption in the wasm instance, which
+// would take the panel's metering with it. These hold the whole boundary to one rule: a handle is
+// freed once, and nothing reads it afterwards.
+describe('the wasm handles at the end of their life', () => {
+  // The other suites here install their fetch stub per test, so the stub in force when this block
+  // runs is whatever the test before it left behind. This block is about the wasm handles, so it
+  // installs the stub for the real artifact itself rather than inheriting one.
+  let core: Awaited<ReturnType<typeof loadCore>>['core'];
+
+  beforeAll(async () => {
+    stubFetch(wasmBytes.buffer.slice(wasmBytes.byteOffset, wasmBytes.byteOffset + wasmBytes.byteLength));
+    const load = await loadCore();
+    expect(load.source).toBe('wasm');
+    core = load.core;
+  });
+
+  it('survives disposing a VU bank twice', () => {
+    const bank = core.createVuBank(2, 1000 / 30);
+    expect(bank.step(0, 0.5, 33)).toBeGreaterThan(0);
+    bank.dispose();
+    expect(() => bank.dispose()).not.toThrow();
+    expect(() => bank.dispose()).not.toThrow();
+    // The instance is still healthy: a fresh bank still works after the double dispose.
+    const next = core.createVuBank(2, 1000 / 30);
+    expect(next.step(0, 0.5, 33)).toBeGreaterThan(0);
+    next.dispose();
+  });
+
+  it('answers safely after disposal rather than reading a freed handle', () => {
+    const bank = core.createVuBank(2, 1000 / 30);
+    bank.dispose();
+    expect(bank.step(0, 0.5, 33)).toBe(0);
+    expect(bank.dbfs(0)).toBe(Number.NEGATIVE_INFINITY);
+    expect(() => bank.reset()).not.toThrow();
+
+    const meter = core.createTruePeakMeter(2, 48_000);
+    meter.dispose();
+    expect(meter.add(new Float32Array(16), 8)).toBe(Number.NEGATIVE_INFINITY);
+    expect(meter.dbtp()).toBe(Number.NEGATIVE_INFINITY);
+    expect(meter.samplePeakDbfs()).toBe(Number.NEGATIVE_INFINITY);
+    expect(meter.oversampled()).toBe(false);
+    expect(() => meter.dispose()).not.toThrow();
+  });
+
+  it('clamps channels the way the core does, so frames cannot be misread', () => {
+    // The core clamps 1..=8. If the shim staged frames using a different width, the core would read
+    // them as a different width — a wrong measurement rather than an out-of-bounds read, but still
+    // a wrong one. Both sides now clamp identically.
+    const bank = core.createVuBank(99, 1000 / 30);
+    expect(bank.step(0, 0.5, 33)).toBeGreaterThan(0);
+    bank.dispose();
+
+    const meter = core.createTruePeakMeter(99, 48_000);
+    const samples = new Float32Array(32).fill(0.5);
+    expect(Number.isFinite(meter.add(samples, 32))).toBe(true);
+    meter.dispose();
+
+    // Zero and negative counts are not a meter either, and must not yield NaN staging arithmetic.
+    const zero = core.createVuBank(0, 1000 / 30);
+    expect(Number.isFinite(zero.step(0, 0.5, 33))).toBe(true);
+    zero.dispose();
+    const negative = core.createTruePeakMeter(-4, 48_000);
+    expect(Number.isFinite(negative.add(new Float32Array(8), 4))).toBe(true);
+    negative.dispose();
   });
 });

@@ -23,4 +23,9 @@ yazata-meter-core = { path = "../core" }
 # `cargo run --features standalone --bin standalone` opens the editor in its own window.
 standalone = ["nice-plug/standalone"]
 
+[[bin]]
+name = "standalone"
+path = "src/bin/standalone.rs"
+required-features = ["standalone"]
+
 [workspace]

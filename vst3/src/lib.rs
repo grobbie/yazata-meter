@@ -1,0 +1,317 @@
+//! Yazata's Meter — the VST3/CLAP variant.
+//!
+//! Where the LUNA Add-On is fed a peak-like level by the engine and can only be a VU *movement*, a
+//! plugin receives the samples themselves, so this is a real meter:
+//!
+//! * **VU** — average-responding: full-wave rectifier, the standard's 2nd-order ballistics
+//!   (99% in 300 ms, ~1.2% overshoot), sine form factor, 0 VU = the reference sine's RMS
+//!   (ANSI C16.5-1942 / IEC 60268-17). The detectors live in `yazata_meter_core::detector`.
+//! * **RMS** — dBFS, independent of crest factor.
+//! * **PK** — sample peak with hold.
+//! * **TP** — live true peak, 4× oversampled (ITU-R BS.1770-4), from `yazata_meter_core::truepeak`.
+//!
+//! The audio path is untouched: samples are read and never written, so pass-through is bit-exact
+//! and the reported latency is zero.
+
+use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use atomic_float::AtomicF32;
+use nice_plug::prelude::*;
+use nice_plug_egui::EguiEditor;
+use parking_lot::Mutex;
+use yazata_meter_core::detector::{RmsDetector, VuDetector};
+use yazata_meter_core::scale;
+use yazata_meter_core::truepeak::TruePeakMeter;
+
+mod gui;
+use gui::MeterGui;
+
+/// Channels the meters follow (the first two of any layout).
+const METERED_CHANNELS: usize = 2;
+/// Frames per interleave chunk handed to the oversampler; a fixed stack buffer, never an allocation.
+const CHUNK_FRAMES: usize = 128;
+
+/// State shared between the audio thread (writer) and the editor (reader).
+pub struct Shared {
+    /// VU reading per metered channel, in dB relative to 0 VU.
+    vu_db: [AtomicF32; METERED_CHANNELS],
+    /// True RMS of the loudest metered channel, dBFS.
+    rms_db: AtomicF32,
+    /// Sample peak hold, dBFS.
+    peak_db: AtomicF32,
+    /// True-peak hold, dBTP.
+    tp_db: AtomicF32,
+    /// Held value has passed full scale.
+    over: AtomicBool,
+    /// Set by the editor's reset; cleared by the audio thread.
+    pub reset: AtomicBool,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            vu_db: [AtomicF32::new(-120.0), AtomicF32::new(-120.0)],
+            rms_db: AtomicF32::new(-120.0),
+            peak_db: AtomicF32::new(-120.0),
+            tp_db: AtomicF32::new(-120.0),
+            over: AtomicBool::new(false),
+            reset: AtomicBool::new(false),
+        }
+    }
+}
+
+impl Shared {
+    pub fn vu(&self, channel: usize) -> f32 {
+        self.vu_db[channel.min(METERED_CHANNELS - 1)].load(Ordering::Relaxed)
+    }
+    pub fn rms(&self) -> f32 {
+        self.rms_db.load(Ordering::Relaxed)
+    }
+    pub fn peak(&self) -> f32 {
+        self.peak_db.load(Ordering::Relaxed)
+    }
+    pub fn true_peak(&self) -> f32 {
+        self.tp_db.load(Ordering::Relaxed)
+    }
+    pub fn over(&self) -> bool {
+        self.over.load(Ordering::Relaxed)
+    }
+}
+
+/// The audio-thread side of the meter.
+struct Metering {
+    channels: usize,
+    vu: VuDetector,
+    rms: RmsDetector,
+    true_peak: TruePeakMeter,
+    peak_hold: [f32; METERED_CHANNELS],
+}
+
+impl Metering {
+    fn new(sample_rate: f32, channels: usize) -> Self {
+        let channels = channels.clamp(1, METERED_CHANNELS);
+        let rate = sample_rate.max(8_000.0).min(384_000.0) as u32;
+        Self {
+            channels,
+            vu: VuDetector::new(sample_rate, channels),
+            rms: RmsDetector::new(sample_rate, channels),
+            true_peak: TruePeakMeter::new(channels, rate),
+            peak_hold: [0.0; METERED_CHANNELS],
+        }
+    }
+
+    fn reset(&mut self) {
+        self.vu.reset();
+        self.rms.reset();
+        self.true_peak.reset();
+        self.peak_hold = [0.0; METERED_CHANNELS];
+    }
+
+    /// Read the block, publish, write nothing. Returns whether the block was read.
+    fn process(&mut self, slices: &mut [&mut [f32]], frames: usize) -> bool {
+        let channels = slices.len().min(self.channels);
+        if channels == 0 || frames == 0 {
+            return false;
+        }
+        for (index, slice) in slices.iter().take(channels).enumerate() {
+            self.vu.process(index, slice);
+            self.rms.process(index, slice);
+            let mut peak = self.peak_hold[index];
+            for &sample in slice.iter() {
+                let magnitude = sample.abs();
+                if magnitude > peak {
+                    peak = magnitude;
+                }
+            }
+            self.peak_hold[index] = peak;
+        }
+
+        // True peak wants interleaved data; chunk it through a fixed stack buffer.
+        let mut interleaved = [0.0_f32; CHUNK_FRAMES * METERED_CHANNELS];
+        let mut start = 0;
+        while start < frames {
+            let count = (frames - start).min(CHUNK_FRAMES);
+            for offset in 0..count {
+                for channel in 0..channels {
+                    interleaved[offset * channels + channel] = slices[channel][start + offset];
+                }
+            }
+            self.true_peak
+                .add_interleaved(&interleaved[..count * channels], count);
+            start += count;
+        }
+        channels > 0
+    }
+}
+
+/// The plugin.
+pub struct YazataMeter {
+    params: Arc<MeterParams>,
+    shared: Arc<Shared>,
+    metering: Metering,
+}
+
+#[derive(Params)]
+pub struct MeterParams {
+    /// The level at which the VU reads 0, on a sine: dBFS RMS.
+    #[id = "reference"]
+    pub calibration_dbfs: FloatParam,
+    /// Which value the readout shows: 0 = PK (dBFS), 1 = RMS (dBFS), 2 = TP (dBTP).
+    #[persist = "readout_mode"]
+    pub mode: Mutex<i32>,
+}
+
+impl Default for MeterParams {
+    fn default() -> Self {
+        Self {
+            calibration_dbfs: FloatParam::new(
+                "VU reference",
+                scale::DEFAULT_CALIBRATION_DBFS,
+                FloatRange::Linear {
+                    min: scale::MIN_CALIBRATION_DBFS,
+                    max: scale::MAX_CALIBRATION_DBFS,
+                },
+            )
+            .with_unit(" dBFS")
+            .with_step_size(1.0),
+            mode: Mutex::new(0),
+        }
+    }
+}
+
+impl Default for YazataMeter {
+    fn default() -> Self {
+        Self {
+            params: Arc::new(MeterParams::default()),
+            shared: Arc::new(Shared::default()),
+            metering: Metering::new(48_000.0, METERED_CHANNELS),
+        }
+    }
+}
+
+impl Plugin for YazataMeter {
+    const NAME: &'static str = "Yazata's Meter";
+    const VENDOR: &'static str = "Yazata";
+    const URL: &'static str = "https://yazata.be";
+    const EMAIL: &'static str = "rob@wildstareurope.com";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(1),
+            main_output_channels: NonZeroU32::new(1),
+            ..AudioIOLayout::const_default()
+        },
+    ];
+
+    const MIDI_INPUT: MidiConfig = MidiConfig::None;
+    const SAMPLE_ACCURATE_AUTOMATION: bool = false;
+
+    type Editor = EguiEditor<MeterGui>;
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        gui::create(self.params.clone(), self.shared.clone())
+    }
+
+    fn activate(
+        &mut self,
+        audio_io_layout: &AudioIOLayout,
+        buffer_config: &BufferConfig,
+        _context: &mut impl ActivateContext<Self>,
+    ) -> bool {
+        let channels = audio_io_layout.main_input_channels.map_or(1, |n| n.get() as usize);
+        self.metering = Metering::new(buffer_config.sample_rate, channels);
+        self.shared.reset.store(true, Ordering::Relaxed);
+        true
+    }
+
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        _context: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
+        let frames = buffer.samples();
+        let slices = buffer.as_slice();
+
+        if self.shared.reset.swap(false, Ordering::Relaxed) {
+            self.metering.reset();
+            self.publish_reset();
+        }
+
+        let calibration = self.params.calibration_dbfs.value();
+        self.metering.process(slices, frames);
+
+        for channel in 0..METERED_CHANNELS {
+            self.shared.vu_db[channel].store(self.metering.vu.vu(channel, calibration), Ordering::Relaxed);
+        }
+        let rms = (0..self.metering.channels)
+            .map(|channel| self.metering.rms.rms_dbfs(channel))
+            .fold(f32::NEG_INFINITY, f32::max);
+        self.shared.rms_db.store(rms, Ordering::Relaxed);
+
+        let peak = self.metering.peak_hold[..self.metering.channels]
+            .iter()
+            .copied()
+            .fold(0.0_f32, f32::max);
+        let peak_db = scale::linear_to_dbfs(peak);
+        self.shared.peak_db.store(peak_db, Ordering::Relaxed);
+        self.shared.tp_db.store(self.metering.true_peak.peak_dbtp(), Ordering::Relaxed);
+        if peak_db >= 0.0 || self.metering.true_peak.peak_dbtp() >= 0.0 {
+            self.shared.over.store(true, Ordering::Relaxed);
+        }
+
+        ProcessStatus::Normal
+    }
+
+    fn deactivate(&mut self) {}
+}
+
+impl YazataMeter {
+    fn publish_reset(&self) {
+        for channel in 0..METERED_CHANNELS {
+            self.shared.vu_db[channel].store(-120.0, Ordering::Relaxed);
+        }
+        self.shared.rms_db.store(-120.0, Ordering::Relaxed);
+        self.shared.peak_db.store(-120.0, Ordering::Relaxed);
+        self.shared.tp_db.store(-120.0, Ordering::Relaxed);
+        self.shared.over.store(false, Ordering::Relaxed);
+    }
+}
+
+impl ClapPlugin for YazataMeter {
+    const CLAP_ID: &'static str = "com.grobbie.yazatameter.vst3";
+    const CLAP_DESCRIPTION: Option<&'static str> =
+        Some("VU, RMS, peak and true-peak metering for the master bus");
+    const CLAP_MANUAL_URL: Option<&'static str> = Some(Self::URL);
+    const CLAP_SUPPORT_URL: Option<&'static str> = None;
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::AudioEffect,
+        ClapFeature::Stereo,
+        ClapFeature::Mono,
+        ClapFeature::Utility,
+        ClapFeature::Analyzer,
+    ];
+}
+
+impl Vst3Plugin for YazataMeter {
+    const VST3_CLASS_ID: [u8; 16] = *b"YazataMeterVST30";
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
+        &[Vst3SubCategory::Fx, Vst3SubCategory::Analyzer, Vst3SubCategory::Tools];
+}
+
+nice_export_clap!(YazataMeter);
+nice_export_vst3!(YazataMeter);

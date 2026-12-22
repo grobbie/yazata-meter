@@ -1,0 +1,20 @@
+[package]
+name = "yazata-meter-vst3"
+version = "1.0.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Yazata's Meter, VST3/CLAP: average-responding VU, RMS, sample peak and live true peak."
+repository = "https://github.com/grobbie/yazata-meter"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+nice-plug = { version = "0.4.2", features = ["editor"] }
+nice-plug-egui = "0.6.0"
+egui = "0.37.0"
+atomic_float = "1.1"
+parking_lot = "0.12"
+yazata-meter-core = { path = "../core" }
+
+[workspace]

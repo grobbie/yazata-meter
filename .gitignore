@@ -4,3 +4,5 @@ dist/
 tools/luna-builder-sdk/
 .DS_Store
 core/target/
+
+vst3/target/

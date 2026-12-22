@@ -4,6 +4,7 @@
 //!
 //! * [`scale`] — dBFS <-> linear conversion and the VU reference calibration.
 //! * [`vu`] — VU-meter ballistics and the VU scale/needle mapping.
+//! * [`detector`] — average-responding VU and RMS detectors for a host that gives us samples.
 //! * [`truepeak`] — ITU-R BS.1770 true-peak estimation over rendered audio.
 //!
 //! Design rules for this crate:
@@ -26,6 +27,7 @@
 #[allow(unsafe_code)]
 pub mod ffi;
 
+pub mod detector;
 pub mod meter_scale;
 pub mod scale;
 pub mod truepeak;

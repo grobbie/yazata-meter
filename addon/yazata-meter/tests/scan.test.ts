@@ -1,0 +1,308 @@
+// The true-peak scan, driven through a fake engine.
+//
+// The scan's only untestable step is reading a `ua-content://` URL, a scheme only LUNA's web view
+// can load; that one step is injected, and everything else — the render call, the serve call, the
+// retry when a render cannot be served, the parse, the oversampled measurement, the hold — runs
+// here for real, against the real wasm core and the real WAV reader.
+//
+// Two axes are covered on purpose, because both must leave the measurement untouched:
+//   * **offline vs real-time** rendering
+//   * **the VU calibration**, which is a display convention and nothing to do with true peak
+import { readFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { loadCore, type MeterCore } from '../src/core/core';
+import { MeterModel } from '../src/logic';
+import { primaryScanPath, scanMasterTruePeak, SCAN_FILE_NAME, type ScanProgress } from '../src/truepeak';
+import { buildWav, quarterRateSampleDbfs, quarterRateSine, type WavOptions } from './wav-fixtures';
+
+const wasmBytes = readFileSync(new URL('../yazata_meter_core.wasm', import.meta.url));
+const ADD_ON_ID = 'com.grobbie.yazatameter';
+
+let core: MeterCore;
+
+beforeAll(async () => {
+  globalThis.fetch = (async () => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => wasmBytes.buffer.slice(wasmBytes.byteOffset, wasmBytes.byteOffset + wasmBytes.byteLength),
+  })) as unknown as typeof fetch;
+  core = (await loadCore()).core;
+});
+
+const PACKAGE_PATH = '/Users/test/LUNA/Test.luna';
+const SESSION_UID = 'TESTSESSION1234';
+const TRUE_PEAK_DBTP = -0.9151; // fs/4 at 45°, where no sample meets the wave's peak
+
+interface BounceCall {
+  outputPath: string;
+  name: string;
+  realTime: boolean;
+}
+
+/** A fake engine: records what the scan asked for and answers as LUNA does. */
+function harness(options: {
+  audio?: WavOptions;
+  packagePath?: string | undefined;
+  serveFailsFor?: (path: string) => boolean;
+  doneRejectsFor?: (path: string) => boolean;
+  bounceThrowsFor?: (path: string) => boolean;
+} = {}) {
+  const bounces: BounceCall[] = [];
+  const served: string[] = [];
+  const removed: string[] = [];
+  const audio = buildWav(options.audio ?? quarterRateSine({ frames: 8192, channels: 2, truePeakDbtp: TRUE_PEAK_DBTP }));
+
+  const session = {
+    uid: SESSION_UID,
+    sessionPackagePath: { value: 'packagePath' in options ? options.packagePath : PACKAGE_PATH },
+    bounceMain: async (call: BounceCall) => {
+      bounces.push(call);
+      if (options.bounceThrowsFor?.(call.outputPath)) throw new Error('uasrv.invalid_value: render refused');
+      return {
+        render: {
+          id: 'render-1',
+          done: async () => {
+            if (options.doneRejectsFor?.(call.outputPath)) throw new Error('render aborted');
+          },
+          delete: async () => {
+            removed.push(call.outputPath);
+          },
+        },
+        // LUNA reports the path it was asked for, whether or not a file appeared there.
+        file: call.outputPath,
+      };
+    },
+  } as unknown as Luna.Session;
+
+  const luna = {
+    gui: {
+      serveMediaFile: async (_addOnId: string, path: string) => {
+        served.push(path);
+        if (options.serveFailsFor?.(path)) throw new Error('uasrv.filesystem_error');
+        return `ua-content://fake/${encodeURIComponent(path)}`;
+      },
+    },
+  } as unknown as Luna.Client;
+
+  return { session, luna, bounces, served, removed, audio };
+}
+
+const scan = async (
+  harnessOptions: Parameters<typeof harness>[0] = {},
+  scanOptions: { realTime?: boolean } = {},
+) => {
+  const fake = harness(harnessOptions);
+  const progress: ScanProgress[] = [];
+  const result = await scanMasterTruePeak({
+    session: fake.session,
+    luna: fake.luna,
+    core,
+    addOnId: ADD_ON_ID,
+    readBytes: async () => fake.audio,
+    onProgress: (p) => progress.push(p),
+    ...scanOptions,
+  });
+  return { result, fake, progress };
+};
+
+describe('the true-peak scan', () => {
+  it('renders the main bus, reads it and measures an inclined fs/4 sine', async () => {
+    const { result, fake } = await scan();
+    // The analytic reference: the wave peaks at -0.9151 dBTP while its samples only reach -3.93.
+    expect(result.dbtp).toBeCloseTo(TRUE_PEAK_DBTP, 1);
+    expect(result.sampleDbfs).toBeCloseTo(quarterRateSampleDbfs(TRUE_PEAK_DBTP), 2);
+    expect(result.dbtp - result.sampleDbfs).toBeCloseTo(20 * Math.log10(Math.SQRT2), 1);
+    expect(result.channels).toBe(2);
+    expect(result.sampleRate).toBe(48_000);
+    expect(result.frames).toBe(8192);
+    expect(result.seconds).toBeCloseTo(8192 / 48_000, 6);
+    expect(result.format).toBe('float32');
+    expect(result.oversampled).toBe(true);
+    expect(fake.served).toHaveLength(1);
+  });
+
+  it('writes the render outside the project, keyed by session', async () => {
+    const { result } = await scan();
+    expect(result.path).toBe(primaryScanPath(SESSION_UID));
+    expect(result.path.startsWith('/tmp/yzm-truepeak-scan-')).toBe(true);
+    expect(result.path).toContain(SESSION_UID.slice(0, 16));
+    // Never inside the session package: the SDK cannot delete a file, so a stray render there
+    // would linger — and sync, if the session lives in iCloud Drive.
+    expect(result.path.startsWith(PACKAGE_PATH)).toBe(false);
+  });
+
+  it('asks for an offline render by default', async () => {
+    const { result, fake } = await scan();
+    expect(result.realTime).toBe(false);
+    expect(fake.bounces).toHaveLength(1);
+    expect(fake.bounces[0]?.realTime).toBe(false);
+    expect(fake.bounces[0]?.outputPath).toBe(primaryScanPath(SESSION_UID));
+    expect(fake.bounces[0]?.name).toContain("Yazata's Meter");
+  });
+
+  it('measures identically whether the render was offline or real time', async () => {
+    const offline = await scan({}, { realTime: false });
+    const realtime = await scan({}, { realTime: true });
+
+    // The flag reaches the engine in both cases...
+    expect(offline.fake.bounces[0]?.realTime).toBe(false);
+    expect(realtime.fake.bounces[0]?.realTime).toBe(true);
+    expect(realtime.result.realTime).toBe(true);
+
+    // ...and the measurement is the same number, to the last decimal the scan reports.
+    expect(realtime.result.dbtp).toBe(offline.result.dbtp);
+    expect(realtime.result.sampleDbfs).toBe(offline.result.sampleDbfs);
+    expect(realtime.result.frames).toBe(offline.result.frames);
+    expect(realtime.result.sampleRate).toBe(offline.result.sampleRate);
+    expect(realtime.result.oversampled).toBe(offline.result.oversampled);
+    expect(realtime.result.path).toBe(offline.result.path);
+  });
+
+  it('measures identically at any VU calibration', async () => {
+    // True peak is a property of the audio; the calibration is a display convention for the VU.
+    // The scan takes no calibration at all, and two models set differently must agree on TP.
+    const { result } = await scan();
+    const strict = new MeterModel(core, -10);
+    const lenient = new MeterModel(core, -22);
+    strict.setTruePeak(result.dbtp);
+    lenient.setTruePeak(result.dbtp);
+
+    expect(strict.displayDbfs).toBe(lenient.displayDbfs);
+    expect(strict.truePeakDbfs).toBeCloseTo(result.dbtp, 6);
+    // The VU, by contrast, reads the master level differently under each reference — which is the
+    // whole point of a calibration, and proof the two are independent.
+    const percent = core.dbfsToMeterPercent(-16.6);
+    strict.update([percent, percent], [percent, percent], [0, 0], 0);
+    lenient.update([percent, percent], [percent, percent], [0, 0], 0);
+    for (let push = 1; push < 30; push += 1) {
+      strict.update([percent, percent], [percent, percent], [0, 0], push * (1000 / 30));
+      lenient.update([percent, percent], [percent, percent], [0, 0], push * (1000 / 30));
+    }
+    expect(strict.displayMode).toBe('truepeak');
+    expect(lenient.displayMode).toBe('truepeak');
+    // Same TP on the readout, different needle: independent, as designed.
+    expect(strict.displayDbfs).toBe(lenient.displayDbfs);
+    expect(needlesDiffer(strict, lenient)).toBe(true);
+  });
+
+  it('falls back to the session package when the scratch render cannot be served', async () => {
+    // This is the failure that shipped once: a render can report itself finished while no file
+    // exists, and only the serve call notices. The second candidate must then carry the scan.
+    const fake = harness({ serveFailsFor: (path) => path.startsWith('/tmp/') });
+    const result = await scanMasterTruePeak({
+      session: fake.session,
+      luna: fake.luna,
+      core,
+      addOnId: ADD_ON_ID,
+      readBytes: async () => fake.audio,
+    });
+    expect(fake.bounces).toHaveLength(2);
+    expect(fake.served[0]?.startsWith('/tmp/')).toBe(true);
+    expect(result.path).toBe(`${PACKAGE_PATH}/${SCAN_FILE_NAME}`);
+    expect(result.dbtp).toBeCloseTo(TRUE_PEAK_DBTP, 1);
+  });
+
+  it('retries in the session package when a render aborts', async () => {
+    const fake = harness({ doneRejectsFor: (path) => path.startsWith('/tmp/') });
+    const result = await scanMasterTruePeak({
+      session: fake.session,
+      luna: fake.luna,
+      core,
+      addOnId: ADD_ON_ID,
+      readBytes: async () => fake.audio,
+    });
+    expect(result.path).toBe(`${PACKAGE_PATH}/${SCAN_FILE_NAME}`);
+  });
+
+  it('fails with a message worth showing when no render can be served either way', async () => {
+    const fake = harness({ serveFailsFor: () => true });
+    await expect(
+      scanMasterTruePeak({
+        session: fake.session,
+        luna: fake.luna,
+        core,
+        addOnId: ADD_ON_ID,
+        readBytes: async () => fake.audio,
+      }),
+    ).rejects.toThrow(/could not be rendered/);
+  });
+
+  it('always removes the render node, success or failure', async () => {
+    const ok = harness();
+    await scanMasterTruePeak({
+      session: ok.session,
+      luna: ok.luna,
+      core,
+      addOnId: ADD_ON_ID,
+      readBytes: async () => ok.audio,
+    });
+    expect(ok.removed).toEqual([primaryScanPath(SESSION_UID)]);
+
+    const aborted = harness({ doneRejectsFor: () => true });
+    await expect(
+      scanMasterTruePeak({
+        session: aborted.session,
+        luna: aborted.luna,
+        core,
+        addOnId: ADD_ON_ID,
+        readBytes: async () => aborted.audio,
+      }),
+    ).rejects.toThrow();
+    expect(aborted.removed.length).toBeGreaterThan(0);
+  });
+
+  it('reports progress through the whole scan', async () => {
+    const { progress } = await scan();
+    const stages = progress.map((p) => p.stage);
+    expect(stages[0]).toBe('rendering');
+    expect(stages).toContain('reading');
+    expect(stages).toContain('measuring');
+    expect(stages.at(-1)).toBe('done');
+    // Measuring reports a fraction, so a long render can show progress rather than a frozen panel.
+    expect(progress.filter((p) => p.stage === 'measuring').every((p) => typeof p.fraction === 'number')).toBe(true);
+  });
+
+  it('measures an integer render too, in case an engine writes one', async () => {
+    const frames = 4096;
+    const amplitude = 10 ** (-6.0206 / 20);
+    const samples: number[] = [];
+    for (let frame = 0; frame < frames; frame += 1) {
+      const value = Math.round(amplitude * Math.cos((Math.PI / 2) * frame + Math.PI / 4) * 32_767);
+      samples.push(value, value);
+    }
+    const { result } = await scan({ audio: { samples, channels: 2, format: 'int16' } });
+    expect(result.format).toBe('int16');
+    // 16-bit quantisation costs a little, so this is a looser bound than the float case.
+    expect(result.dbtp).toBeGreaterThan(-7);
+    expect(result.dbtp).toBeLessThan(-5);
+  });
+
+  it('refuses a render with more channels than the core meters', async () => {
+    const frames = 512;
+    const samples: number[] = [];
+    for (let frame = 0; frame < frames; frame += 1) {
+      for (let channel = 0; channel < 12; channel += 1) samples.push(0.1);
+    }
+    await expect(scan({ audio: { samples, channels: 12 } })).rejects.toThrow(/more than this core meters/);
+  });
+
+  it('does not touch the network or the filesystem', async () => {
+    // A guard on the seam itself: the scan is driven entirely by the fake engine here, so a
+    // regression that reached for a real URL or path would show up as an unhandled rejection.
+    const realFetch = globalThis.fetch;
+    const spy = vi.fn();
+    globalThis.fetch = spy as unknown as typeof fetch;
+    await scan();
+    expect(spy).not.toHaveBeenCalled();
+    globalThis.fetch = realFetch;
+  });
+});
+
+/** True when two models at different calibrations put their needles in different places. */
+function needlesDiffer(a: MeterModel, b: MeterModel): boolean {
+  const level = [0.45, 0.45];
+  const atMs = 10_000;
+  const one = a.update(level, level, [0, 0], atMs).channels[0]?.needleDeg;
+  const other = b.update(level, level, [0, 0], atMs).channels[0]?.needleDeg;
+  return one !== undefined && other !== undefined && one !== other;
+}

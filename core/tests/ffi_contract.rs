@@ -177,3 +177,40 @@ fn the_vu_scale_crosses_the_abi() {
         previous = deflection;
     }
 }
+
+/// The whole supported range of references, not just the default.
+///
+/// The calibration only decides where 0 VU sits, so every reference must behave the same way: a
+/// tone at the reference reads 0 VU with the needle on the 0 mark, and any other level reads as its
+/// difference from the reference. A reference outside the range is clamped rather than trusted.
+#[test]
+fn every_supported_reference_puts_zero_vu_on_the_zero_mark() {
+    let references = [-10.0f32, -12.0, -14.0, -16.0, -18.0, -20.0, -22.0];
+    for reference in references {
+        let zero = yzm_vu_db(reference, reference);
+        assert!(zero.abs() < 1e-4, "{reference} dBFS tone read {zero} VU at its own reference");
+        assert!((yzm_needle_deg(0.0) - 18.0).abs() < 1e-4);
+        assert!((yzm_deflection(0.0) - 0.70).abs() < 1e-6);
+
+        let over = yzm_vu_db(reference + 6.0, reference);
+        assert!((over - 6.0).abs() < 1e-3, "+6 dB over {reference} dBFS read {over} VU");
+        let under = yzm_vu_db(reference - 6.0, reference);
+        assert!((under + 6.0).abs() < 1e-3, "-6 dB under {reference} dBFS read {under} VU");
+        let far_under = yzm_vu_db(reference - 12.0, reference);
+        assert!((far_under + 12.0).abs() < 1e-3);
+
+        // +6 VU is past the top of the scale, so the needle pins there instead of running on.
+        assert_eq!(yzm_deflection(6.0), 1.0);
+        assert!((yzm_needle_deg(6.0) - 45.0).abs() < 1e-4);
+    }
+
+    // Out of range, clamped at both ends; anything not a finite number falls back to the default
+    // rather than being clamped, because +∞ is not "a very loud reference", it is not a reference.
+    assert_eq!(yzm_clamp_calibration_dbfs(-99.0), -22.0);
+    assert_eq!(yzm_clamp_calibration_dbfs(-22.5), -22.0);
+    assert_eq!(yzm_clamp_calibration_dbfs(0.0), -10.0);
+    assert_eq!(yzm_clamp_calibration_dbfs(-9.5), -10.0);
+    assert_eq!(yzm_clamp_calibration_dbfs(f32::NAN), -18.0);
+    assert_eq!(yzm_clamp_calibration_dbfs(f32::INFINITY), -18.0);
+    assert_eq!(yzm_clamp_calibration_dbfs(f32::NEG_INFINITY), -18.0);
+}

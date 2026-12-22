@@ -140,8 +140,12 @@ async function main(): Promise<void> {
   const status = $('status');
   let scanning = false;
   let boundSession: Luna.Session | undefined;
-  scanButton.addEventListener('click', () => {
+  scanButton.addEventListener('click', (event: MouseEvent) => {
     if (scanning || !boundSession) return;
+    // Offline is the default because it is quick. A session whose plugins will not render offline
+    // needs the other mode, so holding the modifier asks for a real-time render — a real render at
+    // the speed of the session, hence off the main path.
+    const realTime = event.altKey;
     scanning = true;
     scanButton.disabled = true;
     const target = boundSession;
@@ -152,6 +156,7 @@ async function main(): Promise<void> {
           luna,
           core: load.core,
           addOnId: ADD_ON_ID,
+          realTime,
           onProgress: (progress) => {
             status.textContent =
               progress.stage === 'measuring'
@@ -164,9 +169,10 @@ async function main(): Promise<void> {
         display.setValue(model.displayDbfs, readoutUnit());
         render(model.idle());
         const oversampled = scan.oversampled ? '' : ' (no oversampling needed at this rate)';
+        const mode = scan.realTime ? 'real-time' : 'offline';
         status.textContent =
           `true peak ${scan.dbtp.toFixed(2)} dBTP over ${Math.round(scan.seconds)} s of ` +
-          `${scan.channels}ch ${Math.round(scan.sampleRate / 1000)} kHz${oversampled}`;
+          `${scan.channels}ch ${Math.round(scan.sampleRate / 1000)} kHz, ${mode} render${oversampled}`;
       } catch (error) {
         // The message is the engine's or the reader's own; showing it beats a failed button.
         status.textContent = `scan failed: ${error instanceof Error ? error.message : String(error)}`;
@@ -197,7 +203,7 @@ async function main(): Promise<void> {
       return () => undefined;
     }
     scanButton.disabled = false;
-    scanButton.title = 'render the main bus and measure its true peak';
+    scanButton.title = 'render the main bus and measure its true peak (hold ⌥ for a real-time render)';
     await current.ready();
     $('session').textContent = current.name.value ?? current.uid;
 

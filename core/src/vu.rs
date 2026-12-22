@@ -273,4 +273,34 @@ mod tests {
         let vu_reading = vu_db(scale::linear_to_dbfs(reading), -18.0);
         assert!(close(vu_reading, 0.0, 0.05), "reference tone read {vu_reading} VU");
     }
+
+    #[test]
+    fn a_tone_at_the_reference_reads_zero_vu_at_every_reference() {
+        // The calibration decides where 0 VU sits and nothing else: the same movement, fed the same
+        // tone relative to its own reference, must settle on the same reading every time — and on
+        // the 0 mark, at 18 degrees, whatever that reference is.
+        for reference in [-10.0f32, -12.0, -14.0, -16.0, -18.0, -20.0, -22.0] {
+            let mut vu = VuBallistics::new(1, 1000.0 / 30.0);
+            let linear = scale::dbfs_to_linear(reference);
+            let mut reading = 0.0;
+            for _ in 0..60 {
+                reading = vu.step(0, linear, 1000.0 / 30.0);
+            }
+            let measured = vu_db(scale::linear_to_dbfs(reading), reference);
+            assert!(close(measured, 0.0, 0.02), "{reference} dBFS reference tone read {measured} VU");
+            assert!(close(needle_deg(measured), 18.0, 0.1), "needle at {reference}: {}", needle_deg(measured));
+            assert!(close(deflection(measured), ARC_UNITS_AT_ZERO_VU, 0.001));
+
+            // And a level 6 dB above that reference is +6 VU, past the top of the scale.
+            let mut loud = VuBallistics::new(1, 1000.0 / 30.0);
+            let loud_linear = scale::dbfs_to_linear(reference + 6.0);
+            let mut loud_reading = 0.0;
+            for _ in 0..60 {
+                loud_reading = loud.step(0, loud_linear, 1000.0 / 30.0);
+            }
+            let loud_vu = vu_db(scale::linear_to_dbfs(loud_reading), reference);
+            assert!(close(loud_vu, 6.0, 0.05), "+6 dB over {reference} read {loud_vu} VU");
+            assert_eq!(deflection(loud_vu), 1.0, "the needle should be pinned at the top");
+        }
+    }
 }

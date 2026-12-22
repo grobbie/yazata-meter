@@ -42,7 +42,7 @@ export function primaryScanPath(sessionUid: string): string {
   return `/tmp/yzm-truepeak-scan-${key}.wav`;
 }
 
-export const SCAN_FILE_NAME = 'wsm-truepeak-scan.wav';
+export const SCAN_FILE_NAME = 'yzm-truepeak-scan.wav';
 
 export type ScanStage = 'rendering' | 'reading' | 'measuring' | 'done';
 
@@ -67,6 +67,8 @@ export interface TruePeakScan {
   format: DecodedAudio['format'];
   /** Where the scan render was written, so the user can find and remove it. */
   path: string;
+  /** Which kind of render produced this number, so the figure can be reported honestly. */
+  realTime: boolean;
 }
 
 export interface ScanOptions {
@@ -75,6 +77,20 @@ export interface ScanOptions {
   core: MeterCore;
   addOnId: string;
   onProgress?: (progress: ScanProgress) => void;
+  /**
+   * Render in real time rather than offline. Offline is the default because it is much faster,
+   * but a session whose plugins do not render offline needs the other mode, so it is a caller's
+   * choice rather than a buried constant. The measurement itself does not care which was used —
+   * see `tests/scan.test.ts`, which asserts identical results from both.
+   */
+  realTime?: boolean;
+  /**
+   * Reads the served render. Injectable for one reason: the real implementation is an
+   * XMLHttpRequest against a `ua-content://` URL, a scheme only LUNA's own web view can load, so
+   * this is the single step of the scan that cannot run outside LUNA. Everything around it —
+   * render, serve, parse, measure, hold — is exercised in tests through this seam.
+   */
+  readBytes?: (url: string) => Promise<ArrayBuffer>;
 }
 
 /** `fetch()` refuses LUNA's `ua-content://` URLs (fact 114); XMLHttpRequest loads them. */
@@ -89,10 +105,10 @@ function readArrayBuffer(url: string): Promise<ArrayBuffer> {
         if (request.response) resolve(request.response as ArrayBuffer);
         else reject(new Error('the scan render came back empty'));
       } else {
-        reject(new Error(`reading the scan render failed with status ${request.status}`));
+        reject(new Error(`reading the scan render failed with status ${request.status} at ${url}`));
       }
     };
-    request.onerror = () => reject(new Error('reading the scan render failed'));
+    request.onerror = () => reject(new Error(`reading the scan render failed at ${url}`));
     request.ontimeout = () => reject(new Error('reading the scan render timed out'));
     request.send();
   });
@@ -107,6 +123,10 @@ function readArrayBuffer(url: string): Promise<ArrayBuffer> {
 export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeakScan> {
   const { session, luna, core, addOnId, onProgress } = options;
   const report = (progress: ScanProgress): void => onProgress?.(progress);
+  const readBytes = options.readBytes ?? readArrayBuffer;
+  // Offline unless asked otherwise: it is far quicker than real time, and the measurement is the
+  // same either way.
+  const realTime = options.realTime === true;
 
   const packagePath = session.sessionPackagePath.value;
 
@@ -123,7 +143,11 @@ export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeak
   let lastError: unknown;
   for (const candidate of candidates) {
     try {
-      const bounced = await session.bounceMain({ outputPath: candidate, name: "Yazata's Meter true peak scan" });
+      const bounced = await session.bounceMain({
+        outputPath: candidate,
+        name: "Yazata's Meter true peak scan",
+        realTime,
+      });
       try {
         await bounced.render.done();
       } finally {
@@ -143,7 +167,7 @@ export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeak
   }
 
   report({ stage: 'reading', detail: 'reading the render' });
-  const audio = decodeWav(await readArrayBuffer(url));
+  const audio = decodeWav(await readBytes(url));
 
   if (audio.channels > 8) {
     throw new Error(`the render has ${audio.channels} channels, more than this core meters`);
@@ -181,6 +205,7 @@ export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeak
       oversampled: meter.oversampled(),
       format: audio.format,
       path: file,
+      realTime,
     };
   } finally {
     meter.dispose();

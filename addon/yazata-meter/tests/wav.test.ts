@@ -6,61 +6,8 @@
 // of a buffer would live.
 import { describe, expect, it } from 'vitest';
 import { decodeWav } from '../src/wav';
-
-/** Builds a WAV in memory: float32 or int16, interleaved. */
-function buildWav(options: {
-  samples: number[];
-  channels: number;
-  sampleRate?: number;
-  format?: 'float32' | 'int16';
-  declaredSizeOffset?: number;
-  truncateBytes?: number;
-  extraChunk?: boolean;
-}): ArrayBuffer {
-  const { samples, channels, sampleRate = 48_000, format = 'float32', truncateBytes = 0 } = options;
-  const bytesPerSample = format === 'float32' ? 4 : 2;
-  const dataBytes = samples.length * bytesPerSample;
-  const fmtBytes = 16;
-  // A LIST chunk before data, to prove the chunk walker skips unknown chunks.
-  const extra = options.extraChunk ? 8 + 4 : 0;
-  const size = 12 + 8 + fmtBytes + extra + 8 + dataBytes;
-
-  const buffer = new ArrayBuffer(size);
-  const view = new DataView(buffer);
-  const ascii = (offset: number, text: string): void => {
-    for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i));
-  };
-
-  ascii(0, 'RIFF');
-  view.setUint32(4, size - 8, true);
-  ascii(8, 'WAVE');
-  ascii(12, 'fmt ');
-  view.setUint32(16, fmtBytes, true);
-  view.setUint16(20, format === 'float32' ? 3 : 1, true);
-  view.setUint16(22, channels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * channels * bytesPerSample, true);
-  view.setUint16(32, channels * bytesPerSample, true);
-  view.setUint16(34, bytesPerSample * 8, true);
-
-  let offset = 12 + 8 + fmtBytes;
-  if (options.extraChunk) {
-    ascii(offset, 'LIST');
-    view.setUint32(offset + 4, 4, true);
-    ascii(offset + 8, 'INFO');
-    offset += 12;
-  }
-  ascii(offset, 'data');
-  view.setUint32(offset + 4, dataBytes, true);
-  const body = offset + 8;
-  samples.forEach((sample, index) => {
-    if (format === 'float32') view.setFloat32(body + index * 4, sample, true);
-    else view.setInt16(body + index * 2, sample, true);
-  });
-
-  if (options.declaredSizeOffset !== undefined) view.setUint32(4, options.declaredSizeOffset, true);
-  return truncateBytes > 0 ? buffer.slice(0, size - truncateBytes) : buffer;
-}
+// The byte-level builder lives with the other fixtures, shared with the scan's own tests.
+import { buildWav } from './wav-fixtures';
 
 describe('the WAV reader', () => {
   it('reads interleaved 32-bit float samples exactly as written', () => {

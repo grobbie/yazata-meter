@@ -1159,7 +1159,9 @@ mod tests {
         let (centre, _, alpha) = *lamp_circles.iter().max_by_key(|(_, _, a)| *a).unwrap();
         assert!(alpha >= 150, "the lamp should be a visible glow, got alpha {alpha}");
         assert!(centre.y > 200.0, "the lamp sits low in the dial, at y {}", centre.y);
-        assert!(centre.x > 100.0 && centre.x < 170.0, "centre x {} should be the left dial's centre", centre.x);
+        // The brightest ones tie; either dial's centre (132 or 372) is the right place.
+        let at_a_dial_centre = (centre.x - 132.0).abs() < 5.0 || (centre.x - 372.0).abs() < 5.0;
+        assert!(at_a_dial_centre, "centre x {centre_x} should be a dial's centre", centre_x = centre.x);
     }
 
     #[test]

@@ -31,7 +31,7 @@ and reads it. One run:
 confirmed end to end on real audio, not a fixture.
 
 Note the level: a -18 dBFS tone reads **-16.58 dBFS** at the master. That is correct and expected —
-the master bus carries API Summing, an Ampex ATR-102 and an API 2500 bus compressor by default, and
+the master bus carries Summing extension, an Tape-machine extension and a bus compressor by default, and
 the meter measures what leaves the bus. The Add-On is metering the master, not the tone.
 
 Also confirmed in the same run: the session is 44.1 kHz, so the core oversamples on the true-peak

@@ -3,7 +3,7 @@
  *
  *   node tools/gate0-clean-map.mjs
  *
- * With the default extensions engaged (Oxide Tape per track, Ampex ATR-102 and API Summing on the
+ * With the default extensions engaged (Oxide Tape per track, the tape-machine and summing extensions on the
  * master) the signal reaching the meter is not the signal the Add-On can predict, so the meter's
  * *scale* cannot be read off a known tone. This run bypasses the tape slots on the calibration
  * track and on the master, then measures two meters at once over a dense level set:

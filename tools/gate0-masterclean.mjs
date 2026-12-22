@@ -3,7 +3,7 @@
  *
  *   node tools/gate0-masterclean.mjs
  *
- * A default LUNA session puts API Summing, the Ampex ATR-102 and an API 2500 bus compressor on
+ * A default LUNA session puts the summing extension, the tape-machine extension and the bus compressor on
  * the master bus. All three change the level before the master meter sees it, which is correct
  * behaviour for a meter but useless for measuring the meter's *scale* — and the compressor's
  * makeup gain is why a -60 dBFS tone read -16.5 dBFS at the master.

@@ -73,12 +73,12 @@ that the model reproduces every one of them to within 0.001 percent.
 
 A default LUNA session puts extensions on the master bus. On this machine the engine reported:
 
-    master effects/tape         Ampex ATR-102 Master Tape Recorder   enabled
-    master effects/bus_input    API Summing                          enabled
-    master effects/console      API 2500 Bus Compressor              enabled
+    master effects/tape         Tape-machine extension Master Tape Recorder   enabled
+    master effects/bus_input    Summing extension                          enabled
+    master effects/console      Bus compressor              enabled
 
 They change the level *before* the master meter, which is correct behaviour for a meter and
-useless for measuring its scale. The API 2500's makeup gain is why a **-60 dBFS tone read -16.5
+useless for measuring its scale. The the bus compressor's makeup gain is why a **-60 dBFS tone read -16.5
 dBFS** at the master while the track meter read silence — a compression artefact that would
 otherwise have been indistinguishable from a scale error.
 

@@ -9,8 +9,8 @@
  *
  * The check is: the number the panel shows must agree with what the engine's own meter means,
  * converted with the measured scale from docs/gate0-meter-scale.md. The tone is -18 dBFS, which
- * the default calibration calls 0 VU — through the master bus's default extensions (API Summing,
- * the Ampex ATR-102 and an API 2500) the master meter reads about -16.6 dBFS for it, so the panel
+ * the default calibration calls 0 VU — through the master bus's default extensions (Summing extension,
+ * the Tape-machine extension and an Bus compressor) the master meter reads about -16.6 dBFS for it, so the panel
  * is expected to agree with that rather than with -18: the Add-On meters what leaves the master.
  */
 

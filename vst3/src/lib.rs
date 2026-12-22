@@ -36,15 +36,17 @@ const CHUNK_FRAMES: usize = 128;
 /// State shared between the audio thread (writer) and the editor (reader).
 pub struct Shared {
     /// VU reading per metered channel, in dB relative to 0 VU.
-    vu_db: [AtomicF32; METERED_CHANNELS],
+    pub(crate) vu_db: [AtomicF32; METERED_CHANNELS],
     /// True RMS of the loudest metered channel, dBFS.
-    rms_db: AtomicF32,
-    /// Sample peak hold, dBFS.
-    peak_db: AtomicF32,
+    pub(crate) rms_db: AtomicF32,
+    /// Sample peak hold, dBFS. The readout's PK value; cleared by reset.
+    pub(crate) peak_db: AtomicF32,
+    /// The live sample peak of the last block, dBFS. What the LED ladder shows.
+    pub(crate) peak_now_db: AtomicF32,
     /// True-peak hold, dBTP.
-    tp_db: AtomicF32,
+    pub(crate) tp_db: AtomicF32,
     /// Held value has passed full scale.
-    over: AtomicBool,
+    pub(crate) over: AtomicBool,
     /// Set by the editor's reset; cleared by the audio thread.
     pub reset: AtomicBool,
 }
@@ -55,6 +57,7 @@ impl Default for Shared {
             vu_db: [AtomicF32::new(-120.0), AtomicF32::new(-120.0)],
             rms_db: AtomicF32::new(-120.0),
             peak_db: AtomicF32::new(-120.0),
+            peak_now_db: AtomicF32::new(-120.0),
             tp_db: AtomicF32::new(-120.0),
             over: AtomicBool::new(false),
             reset: AtomicBool::new(false),
@@ -72,6 +75,9 @@ impl Shared {
     pub fn peak(&self) -> f32 {
         self.peak_db.load(Ordering::Relaxed)
     }
+    pub fn peak_now(&self) -> f32 {
+        self.peak_now_db.load(Ordering::Relaxed)
+    }
     pub fn true_peak(&self) -> f32 {
         self.tp_db.load(Ordering::Relaxed)
     }
@@ -87,18 +93,21 @@ struct Metering {
     rms: RmsDetector,
     true_peak: TruePeakMeter,
     peak_hold: [f32; METERED_CHANNELS],
+    /// The sample peak of the last block processed — the live peak, as opposed to the hold.
+    peak_now: f32,
 }
 
 impl Metering {
     fn new(sample_rate: f32, channels: usize) -> Self {
         let channels = channels.clamp(1, METERED_CHANNELS);
-        let rate = sample_rate.max(8_000.0).min(384_000.0) as u32;
+        let rate = sample_rate.clamp(8_000.0, 384_000.0) as u32;
         Self {
             channels,
             vu: VuDetector::new(sample_rate, channels),
             rms: RmsDetector::new(sample_rate, channels),
             true_peak: TruePeakMeter::new(channels, rate),
             peak_hold: [0.0; METERED_CHANNELS],
+            peak_now: 0.0,
         }
     }
 
@@ -107,6 +116,7 @@ impl Metering {
         self.rms.reset();
         self.true_peak.reset();
         self.peak_hold = [0.0; METERED_CHANNELS];
+        self.peak_now = 0.0;
     }
 
     /// Read the block, publish, write nothing. Returns whether the block was read.
@@ -115,18 +125,25 @@ impl Metering {
         if channels == 0 || frames == 0 {
             return false;
         }
+        let mut block_peak = 0.0_f32;
         for (index, slice) in slices.iter().take(channels).enumerate() {
             self.vu.process(index, slice);
             self.rms.process(index, slice);
-            let mut peak = self.peak_hold[index];
+            let mut sample_peak = 0.0_f32;
             for &sample in slice.iter() {
                 let magnitude = sample.abs();
-                if magnitude > peak {
-                    peak = magnitude;
+                if magnitude > sample_peak {
+                    sample_peak = magnitude;
                 }
             }
-            self.peak_hold[index] = peak;
+            if sample_peak > block_peak {
+                block_peak = sample_peak;
+            }
+            if sample_peak > self.peak_hold[index] {
+                self.peak_hold[index] = sample_peak;
+            }
         }
+        self.peak_now = block_peak;
 
         // True peak wants interleaved data; chunk it through a fixed stack buffer.
         let mut interleaved = [0.0_f32; CHUNK_FRAMES * METERED_CHANNELS];
@@ -158,7 +175,8 @@ pub struct MeterParams {
     /// The level at which the VU reads 0, on a sine: dBFS RMS.
     #[id = "reference"]
     pub calibration_dbfs: FloatParam,
-    /// Which value the readout shows: 0 = PK (dBFS), 1 = RMS (dBFS), 2 = TP (dBTP).
+    /// Which value the readout shows: 0 = VU (the needle's own reading), 1 = PK (dBFS, held),
+    /// 2 = RMS (dBFS), 3 = TP (dBTP).
     #[persist = "readout_mode"]
     pub mode: Mutex<i32>,
 }
@@ -255,8 +273,8 @@ impl Plugin for YazataMeter {
         let calibration = self.params.calibration_dbfs.value();
         self.metering.process(slices, frames);
 
-        for channel in 0..METERED_CHANNELS {
-            self.shared.vu_db[channel].store(self.metering.vu.vu(channel, calibration), Ordering::Relaxed);
+        for (channel, slot) in self.shared.vu_db.iter().enumerate() {
+            slot.store(self.metering.vu.vu(channel, calibration), Ordering::Relaxed);
         }
         let rms = (0..self.metering.channels)
             .map(|channel| self.metering.rms.rms_dbfs(channel))
@@ -269,6 +287,9 @@ impl Plugin for YazataMeter {
             .fold(0.0_f32, f32::max);
         let peak_db = scale::linear_to_dbfs(peak);
         self.shared.peak_db.store(peak_db, Ordering::Relaxed);
+        self.shared
+            .peak_now_db
+            .store(scale::linear_to_dbfs(self.metering.peak_now), Ordering::Relaxed);
         self.shared.tp_db.store(self.metering.true_peak.peak_dbtp(), Ordering::Relaxed);
         if peak_db >= 0.0 || self.metering.true_peak.peak_dbtp() >= 0.0 {
             self.shared.over.store(true, Ordering::Relaxed);
@@ -287,6 +308,7 @@ impl YazataMeter {
         }
         self.shared.rms_db.store(-120.0, Ordering::Relaxed);
         self.shared.peak_db.store(-120.0, Ordering::Relaxed);
+        self.shared.peak_now_db.store(-120.0, Ordering::Relaxed);
         self.shared.tp_db.store(-120.0, Ordering::Relaxed);
         self.shared.over.store(false, Ordering::Relaxed);
     }
@@ -315,3 +337,50 @@ impl Vst3Plugin for YazataMeter {
 
 nice_export_clap!(YazataMeter);
 nice_export_vst3!(YazataMeter);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sine(amplitude: f32, hz: f32, rate: f32, count: usize) -> Vec<f32> {
+        (0..count)
+            .map(|i| amplitude * (2.0 * std::f32::consts::PI * hz * i as f32 / rate).sin())
+            .collect()
+    }
+
+    /// The Metereing path on a reference sine: VU at 0, RMS at -18, peak and true peak at -15.
+    #[test]
+    fn the_metering_path_reads_a_reference_sine_correctly() {
+        let mut metering = Metering::new(48_000.0, 2);
+        let amplitude = 10.0_f32.powf(-18.0 / 20.0) * std::f32::consts::SQRT_2;
+        let mut left = sine(amplitude, 1_000.0, 48_000.0, 48_000);
+        let mut right = left.clone();
+        let frames = left.len();
+        let mut slices = [left.as_mut_slice(), right.as_mut_slice()];
+        metering.process(&mut slices, frames);
+
+        let vu = metering.vu.vu(0, -18.0);
+        assert!(vu.abs() < 0.05, "vu {vu}");
+        let rms = metering.rms.rms_dbfs(0);
+        assert!((rms + 18.0).abs() < 0.05, "rms {rms}");
+        let peak_db = scale::linear_to_dbfs(metering.peak_hold[0]);
+        assert!((peak_db + 15.05).abs() < 0.2, "peak {peak_db}");
+        let tp = metering.true_peak.peak_dbtp();
+        assert!((tp + 15.05).abs() < 0.3, "tp {tp}");
+    }
+
+    #[test]
+    fn a_quiet_block_leaves_the_peak_hold_where_it_was() {
+        let mut metering = Metering::new(48_000.0, 2);
+        let mut left = vec![0.5_f32; 64];
+        let mut right = vec![0.5_f32; 64];
+        let mut slices = [left.as_mut_slice(), right.as_mut_slice()];
+        metering.process(&mut slices, 64);
+        assert_eq!(metering.peak_hold[0], 0.5);
+        let mut left = vec![0.0_f32; 64];
+        let mut right = vec![0.0_f32; 64];
+        let mut slices = [left.as_mut_slice(), right.as_mut_slice()];
+        metering.process(&mut slices, 64);
+        assert_eq!(metering.peak_hold[0], 0.5, "the hold should stay");
+    }
+}

@@ -31,8 +31,6 @@ pub const MODE_RMS: i32 = 2;
 pub const MODE_TP: i32 = 3;
 
 const BG: Color32 = Color32::from_rgb(24, 24, 28);
-const ALU: Color32 = Color32::from_rgb(126, 128, 132);
-const ALU_HI: Color32 = Color32::from_rgb(168, 170, 174);
 const CREAM: Color32 = Color32::from_rgb(238, 232, 212);
 const INK: Color32 = Color32::from_rgb(44, 42, 38);
 const RED: Color32 = Color32::from_rgb(196, 42, 34);
@@ -40,6 +38,24 @@ const AMBER: Color32 = Color32::from_rgb(255, 176, 32);
 const ORANGE: Color32 = Color32::from_rgb(255, 138, 28);
 const GREEN: Color32 = Color32::from_rgb(62, 224, 106);
 const BUTTON: Color32 = Color32::from_rgb(34, 34, 40);
+
+/// The face's vertical gradients, top to bottom, as on the Add-On's `.face` (SVG gradients
+/// `alu-*` and `card-*`): the aluminium frame, then the cream dial which is a shade darker at the
+/// bottom.
+const ALU_STOPS: [(f32, Color32); 4] = [
+    (0.0, Color32::from_rgb(0xd8, 0xd8, 0xd4)),
+    (0.45, Color32::from_rgb(0xb9, 0xb9, 0xb4)),
+    (0.55, Color32::from_rgb(0xa8, 0xa8, 0xa3)),
+    (1.0, Color32::from_rgb(0x8e, 0x8e, 0x8a)),
+];
+const CARD_STOPS: [(f32, Color32); 3] = [
+    (0.0, Color32::from_rgb(0xf2, 0xea, 0xd4)),
+    (0.7, Color32::from_rgb(0xe8, 0xdf, 0xc6)),
+    (1.0, Color32::from_rgb(0xd9, 0xcf, 0xb2)),
+];
+/// The needle's hub, as on the Add-On's `.hub` / `.hub-inner`.
+const HUB: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1f);
+const HUB_INNER: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4f);
 
 /// Peak-ladder thresholds in dBFS, bottom segment first: 18 LEDs at 3 dB steps to +3.
 const LED_THRESHOLDS_DBFS: [f32; 18] = [
@@ -462,11 +478,22 @@ fn darken(colour: Color32) -> Color32 {
 
 /// Draw one movement: aluminium frame, cream dial, the VU scale, the red band and the needle.
 fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool, label: &str) {
-    painter.rect_filled(frame, CornerRadius::same(10), ALU);
-    painter.rect_stroke(frame, CornerRadius::same(10), Stroke::new(1.5 * scale, ALU_HI), StrokeKind::Inside);
+    rounded_vertical_gradient(painter, frame, 10.0 * scale, &ALU_STOPS);
+    painter.rect_stroke(
+        frame,
+        CornerRadius::same(10),
+        Stroke::new(1.0 * scale, Color32::from_rgb(0x5f, 0x5f, 0x5c)),
+        StrokeKind::Inside,
+    );
 
     let dial = frame.shrink2(Vec2::new(10.0 * scale, 14.0 * scale));
-    painter.rect_filled(dial, CornerRadius::same(8), CREAM);
+    rounded_vertical_gradient(painter, dial, 8.0 * scale, &CARD_STOPS);
+    painter.rect_stroke(
+        dial,
+        CornerRadius::same(8),
+        Stroke::new(0.8 * scale, Color32::from_rgb(0x8a, 0x82, 0x72)),
+        StrokeKind::Inside,
+    );
 
     let pivot = Pos2::new(dial.center().x, dial.bottom() - dial.height() * 0.16);
     let radius = dial.width() * 0.62;
@@ -568,8 +595,65 @@ fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool,
     painter.line_segment([tail, body_end], Stroke::new(1.9 * scale, INK));
     let tip_colour = if over { Color32::from_rgb(255, 90, 80) } else { RED };
     painter.line_segment([body_end, tip], Stroke::new(2.6 * scale, tip_colour));
-    painter.circle_filled(pivot, 5.0 * scale, ALU_HI);
-    painter.circle_filled(pivot, 2.0 * scale, INK);
+    // The hub, as large as the Add-On's (r 9 / 4 of a 132-unit radius).
+    painter.circle_filled(pivot, 9.0 * scale, HUB);
+    painter.circle_filled(pivot, 4.0 * scale, HUB_INNER);
+}
+
+/// A vertical gradient inside a rounded rectangle, as horizontal bands whose widths follow the
+/// corner radius. egui has no gradient fill; a mesh would leave square corners showing against
+/// the aluminium frame, so the bands are inset at the corners instead.
+fn rounded_vertical_gradient(
+    painter: &Painter,
+    rect: Rect,
+    corner_radius: f32,
+    stops: &[(f32, Color32)],
+) {
+    let steps = (rect.height().ceil() as usize).max(2);
+    let radius = corner_radius.max(0.0).min(rect.width() * 0.5).min(rect.height() * 0.5);
+    for step in 0..steps {
+        let t0 = step as f32 / steps as f32;
+        let t1 = (step + 1) as f32 / steps as f32;
+        let y0 = rect.top() + rect.height() * t0;
+        let y1 = rect.top() + rect.height() * t1;
+        let colour = gradient_at(stops, (t0 + t1) * 0.5);
+        let inset = corner_inset((y0 + y1) * 0.5 - rect.top(), rect.height(), radius);
+        let band = Rect::from_min_max(
+            Pos2::new(rect.left() + inset, y0),
+            Pos2::new(rect.right() - inset, y1 + 0.5),
+        );
+        painter.rect_filled(band, CornerRadius::ZERO, colour);
+    }
+}
+
+/// How far a rounded rectangle of `radius` is inset from its side at a given distance from the
+/// nearest horizontal edge.
+fn corner_inset(distance_from_top: f32, height: f32, radius: f32) -> f32 {
+    let from_edge = distance_from_top.min(height - distance_from_top).max(0.0);
+    if from_edge >= radius {
+        0.0
+    } else {
+        let dy = radius - from_edge;
+        radius - (radius * radius - dy * dy).max(0.0).sqrt()
+    }
+}
+
+fn gradient_at(stops: &[(f32, Color32)], t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mut previous = stops[0];
+    for &(position, colour) in stops.iter().skip(1) {
+        if t <= position {
+            let span = (position - previous.0).max(f32::EPSILON);
+            return lerp_colour(previous.1, colour, (t - previous.0) / span);
+        }
+        previous = (position, colour);
+    }
+    stops[stops.len() - 1].1
+}
+
+fn lerp_colour(from: Color32, to: Color32, t: f32) -> Color32 {
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(mix(from.r(), to.r()), mix(from.g(), to.g()), mix(from.b(), to.b()))
 }
 
 #[cfg(test)]
@@ -828,6 +912,57 @@ mod tests {
         assert_eq!(colour_of("+1"), Some(Some(Color32::from_rgb(0x8e, 0x1f, 0x1f))), "{texts:?}");
         assert_eq!(colour_of("+3"), Some(Some(Color32::from_rgb(0x8e, 0x1f, 0x1f))), "{texts:?}");
         assert_eq!(colour_of("-3"), Some(Some(INK)), "{texts:?}");
+    }
+
+    #[test]
+    fn the_faces_have_gradients_and_a_large_hub() {
+        let top = gradient_at(&CARD_STOPS, 0.0);
+        let bottom = gradient_at(&CARD_STOPS, 1.0);
+        assert!(top.r() > bottom.r() && top.g() > bottom.g() && top.b() > bottom.b());
+        assert!(gradient_at(&ALU_STOPS, 0.0).r() > gradient_at(&ALU_STOPS, 1.0).r());
+
+        let shared = Shared::default();
+        let ctx = test_ctx();
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
+        let mut output = ctx.run_ui(input, |ui| {
+            let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
+            draw(&painter, response.rect, &shared, -18.0, MODE_VU, None);
+        });
+        output.textures_delta.clear();
+
+        let mut card_bands: Vec<(f32, Color32)> = Vec::new();
+        let mut hub_radii: Vec<f32> = Vec::new();
+        for clipped in output.shapes {
+            match clipped.shape {
+                egui::Shape::Rect(rect) => {
+                    let c = rect.fill;
+                    // The cream dial's bands, not the aluminium frame's (which start left of 26).
+                    if rect.rect.left() >= 26.0
+                        && rect.rect.right() <= 240.0
+                        && (0xd8..=0xf4).contains(&c.r())
+                        && (0xce..=0xec).contains(&c.g())
+                        && (0xb0..=0xd6).contains(&c.b())
+                    {
+                        card_bands.push((rect.rect.center().y, c));
+                    }
+                }
+                egui::Shape::Circle(circle) => {
+                    if circle.fill == HUB || circle.fill == HUB_INNER {
+                        hub_radii.push(circle.radius);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(card_bands.len() > 100, "the dial should be painted as bands, got {}", card_bands.len());
+        let (top_y, top_c) = card_bands.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let (bottom_y, bottom_c) = card_bands.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        assert!(bottom_y > top_y);
+        assert!(bottom_c.g() < top_c.g(), "the dial should be darker at the bottom");
+        // One hub per face, outer 9 and inner 4.
+        assert_eq!(hub_radii.len(), 4, "two circles per face: {hub_radii:?}");
+        assert!(hub_radii.contains(&9.0) && hub_radii.contains(&4.0), "{hub_radii:?}");
     }
 
     #[test]

@@ -19,4 +19,8 @@ atomic_float = "1.1"
 parking_lot = "0.12"
 yazata-meter-core = { path = "../core" }
 
+[features]
+# `cargo run --features standalone --bin standalone` opens the editor in its own window.
+standalone = ["nice-plug/standalone"]
+
 [workspace]

@@ -107,6 +107,21 @@ impl NiceEguiApp for MeterGui {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
         ui.ctx().request_repaint();
+        // TEMPORARY: one-shot DPI diagnostic so the editor's real pixels-per-point can be read back.
+        {
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| {
+                let ctx = ui.ctx();
+                let info = format!(
+                    "pixels_per_point={} zoom={} native_ppp={:?} max_rect={:?}\n",
+                    ctx.pixels_per_point(),
+                    ctx.zoom_factor(),
+                    ctx.input(|i| i.viewport().native_pixels_per_point),
+                    ui.max_rect(),
+                );
+                let _ = std::fs::write("/tmp/yazata-vst3-debug.txt", info);
+            });
+        }
         let Some(open) = self.open.as_ref() else { return };
         let setter = open.gui_ctx.param_setter();
 
@@ -151,15 +166,33 @@ fn open_website() {
     let _ = std::process::Command::new("xdg-open").arg("https://yazata.be").spawn();
 }
 
-/// Load the Sacramento face into egui for the signature; egui reads TTF, not the Add-On's woff2.
+/// The editor's fonts: Inter for panel text, JetBrains Mono for the figures, Sacramento for the
+/// signature. egui's defaults (Ubuntu-Light) are a light face that reads thin and jagged at these
+/// sizes on a dark panel; Inter and JetBrains Mono hold up far better, and both are SIL OFL so
+/// they can ship inside the binary (licences beside them in assets/).
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "sacramento".to_owned(),
-        Arc::new(egui::FontData::from_static(include_bytes!(
-            "../assets/Sacramento-Regular.ttf"
-        ))),
-    );
+    let faces: [(&str, &[u8]); 3] = [
+        ("inter", include_bytes!("../assets/Inter.ttf")),
+        ("jetbrains", include_bytes!("../assets/JetBrainsMono.ttf")),
+        ("sacramento", include_bytes!("../assets/Sacramento-Regular.ttf")),
+    ];
+    for (name, bytes) in faces {
+        fonts
+            .font_data
+            .insert(name.to_owned(), Arc::new(egui::FontData::from_static(bytes)));
+    }
+    // First in their families; egui's built-ins stay behind them as fallbacks.
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "inter".to_owned());
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .insert(0, "jetbrains".to_owned());
     fonts
         .families
         .insert(FontFamily::Name("sacramento".into()), vec!["sacramento".to_owned()]);

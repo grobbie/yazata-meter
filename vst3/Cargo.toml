@@ -12,7 +12,9 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 nice-plug = { version = "0.4.2", features = ["editor"] }
 nice-plug-egui = "0.6.0"
-egui = "0.37.0"
+# egui 0.37's default features are empty: default_fonts must be asked for, or every glyph in the
+# editor is the replacement character (egui ships no font otherwise).
+egui = { version = "0.37.0", features = ["default_fonts"] }
 atomic_float = "1.1"
 parking_lot = "0.12"
 yazata-meter-core = { path = "../core" }

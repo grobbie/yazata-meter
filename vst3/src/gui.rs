@@ -61,6 +61,13 @@ const CARD_STOPS: [(f32, Color32); 3] = [
     (0.7, Color32::from_rgb(0xe8, 0xdf, 0xc6)),
     (1.0, Color32::from_rgb(0xd9, 0xcf, 0xb2)),
 ];
+/// The light falling on the dial from above: a warm highlight at the top of the face that fades
+/// out by about two-thirds of the way down, as a lamp over a tape-machine meter would throw it.
+const LIGHT_STOPS: [(f32, Color32); 3] = [
+    (0.0, Color32::from_rgba_unmultiplied(255, 250, 232, 110)),
+    (0.35, Color32::from_rgba_unmultiplied(255, 250, 232, 44)),
+    (0.62, Color32::from_rgba_unmultiplied(255, 250, 232, 0)),
+];
 /// The needle's hub, as on the Add-On's `.hub` / `.hub-inner`.
 const HUB: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1f);
 const HUB_INNER: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4f);
@@ -572,6 +579,8 @@ fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool,
 
     let dial = frame.shrink2(Vec2::new(10.0 * scale, 14.0 * scale));
     rounded_vertical_gradient(painter, dial, 8.0 * scale, &CARD_STOPS);
+    // The light from above, on top of the card, still inside the rounded dial.
+    rounded_vertical_gradient(painter, dial, 8.0 * scale, &LIGHT_STOPS);
     painter.rect_stroke(
         dial,
         CornerRadius::same(8),
@@ -753,7 +762,12 @@ fn gradient_at(stops: &[(f32, Color32)], t: f32) -> Color32 {
 
 fn lerp_colour(from: Color32, to: Color32, t: f32) -> Color32 {
     let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8;
-    Color32::from_rgb(mix(from.r(), to.r()), mix(from.g(), to.g()), mix(from.b(), to.b()))
+    Color32::from_rgba_unmultiplied(
+        mix(from.r(), to.r()),
+        mix(from.g(), to.g()),
+        mix(from.b(), to.b()),
+        mix(from.a(), to.a()),
+    )
 }
 
 #[cfg(test)]
@@ -1080,6 +1094,33 @@ mod tests {
         }
         // Two passes x (body + tip) x two faces.
         assert_eq!(shadows, 8, "expected 8 shadow strokes, got {shadows}");
+    }
+
+    #[test]
+    fn the_dial_is_lit_from_above() {
+        let shared = Shared::default();
+        let ctx = test_ctx();
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
+        let mut output = ctx.run_ui(input, |ui| {
+            let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
+            draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, MODE_VU, None);
+        });
+        output.textures_delta.clear();
+        let mut light_bands: Vec<(f32, u8)> = Vec::new();
+        for clipped in output.shapes {
+            if let egui::Shape::Rect(rect) = clipped.shape {
+                // The translucent highlight bands over the dial (the opaque card bands have a=255).
+                if rect.rect.left() >= 26.0 && rect.fill.a() < 255 {
+                    light_bands.push((rect.rect.center().y, rect.fill.a()));
+                }
+            }
+        }
+        assert!(light_bands.len() > 100, "light bands: {}", light_bands.len());
+        let top = light_bands.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
+        let bottom = light_bands.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
+        assert!(top > bottom, "the light should fade downwards: top {top}, bottom {bottom}");
+        assert!(top >= 100, "the top should be a visible highlight, got alpha {top}");
     }
 
     #[test]

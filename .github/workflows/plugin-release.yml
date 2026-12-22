@@ -96,9 +96,9 @@ jobs:
         run: |
           version="$(grep -m1 '^version' vst3/Cargo.toml | cut -d'"' -f2)"
           mkdir -p dist "bundle/Yazata-Meter.vst3/Contents/${{ matrix.vst3-arch }}"
-          cp "vst3/target/${{ matrix.target }}/release/libyazata-meter-vst3.so" \
+          cp "vst3/target/${{ matrix.target }}/release/libyazata_meter_vst3.so" \
              "bundle/Yazata-Meter.vst3/Contents/${{ matrix.vst3-arch }}/yazata-meter-vst3.so"
-          cp "vst3/target/${{ matrix.target }}/release/libyazata-meter-vst3.so" \
+          cp "vst3/target/${{ matrix.target }}/release/libyazata_meter_vst3.so" \
              "bundle/yazata-meter-vst3.clap"
           tar -czf "dist/Yazata-Meter-${version}-linux-${{ matrix.arch }}.tar.gz" -C bundle .
           ls -l dist
@@ -143,7 +143,7 @@ jobs:
           $version = (Select-String -Path vst3/Cargo.toml -Pattern '^version' | Select-Object -First 1).Line.Split('"')[1]
           $vst3 = "bundle/Yazata-Meter.vst3/Contents/${{ matrix.vst3-arch }}"
           New-Item -ItemType Directory -Force -Path "dist", $vst3 | Out-Null
-          $dll = "vst3/target/${{ matrix.target }}/release/yazata-meter-vst3.dll"
+          $dll = "vst3/target/${{ matrix.target }}/release/yazata_meter_vst3.dll"
           Copy-Item $dll "$vst3/yazata-meter-vst3.vst3"
           Copy-Item $dll "bundle/yazata-meter-vst3.clap"
           Compress-Archive -Path "bundle/*" -DestinationPath "dist/Yazata-Meter-$version-windows-${{ matrix.arch }}.zip"

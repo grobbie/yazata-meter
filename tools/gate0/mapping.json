@@ -1,0 +1,262 @@
+{
+  "rate": 48000,
+  "shapeSeconds": 3,
+  "rows": [
+    {
+      "shape": "sine",
+      "level": -0.5,
+      "levelNode": 0.6725553274154663,
+      "tapeNode": 1.0519055128097534,
+      "distinct": 24,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -3,
+      "levelNode": 0.657485842704773,
+      "tapeNode": 0.847900927066803,
+      "distinct": 16,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -6,
+      "levelNode": 0.6685999631881714,
+      "tapeNode": 0.9949463605880737,
+      "distinct": 16,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -9,
+      "levelNode": 0.6592534780502319,
+      "tapeNode": 0.8677101731300354,
+      "distinct": 9,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -12,
+      "levelNode": 0.6783082485198975,
+      "tapeNode": 1.1544108390808105,
+      "distinct": 24,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -15,
+      "levelNode": 0.6748692393302917,
+      "tapeNode": 1.0948830842971802,
+      "distinct": 23,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -18,
+      "levelNode": 0.4740719795227051,
+      "tapeNode": 0.1413724720478058,
+      "distinct": 24,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -21,
+      "levelNode": 0.40829354524612427,
+      "tapeNode": 0.10061147063970566,
+      "distinct": 8,
+      "reads": 23
+    },
+    {
+      "shape": "sine",
+      "level": -24,
+      "levelNode": 0.34108075499534607,
+      "tapeNode": 0.07147391885519028,
+      "distinct": 5,
+      "reads": 23
+    },
+    {
+      "shape": "sine",
+      "level": -27,
+      "levelNode": 0.2960158586502075,
+      "tapeNode": 0.05073673650622368,
+      "distinct": 4,
+      "reads": 23
+    },
+    {
+      "shape": "sine",
+      "level": -30,
+      "levelNode": 0.2581237852573395,
+      "tapeNode": 0.0359782911837101,
+      "distinct": 3,
+      "reads": 23
+    },
+    {
+      "shape": "sine",
+      "level": -36,
+      "levelNode": 0.19772124290466309,
+      "tapeNode": 0.0180712528526783,
+      "distinct": 4,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -42,
+      "levelNode": 0.14168375730514526,
+      "tapeNode": 0.009066984988749027,
+      "distinct": 3,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -48,
+      "levelNode": 0.08825264871120453,
+      "tapeNode": 0.00454675080254674,
+      "distinct": 2,
+      "reads": 23
+    },
+    {
+      "shape": "sine",
+      "level": -54,
+      "levelNode": 0.049310535192489624,
+      "tapeNode": 0.0022794008255004883,
+      "distinct": 2,
+      "reads": 24
+    },
+    {
+      "shape": "sine",
+      "level": -60,
+      "levelNode": 0.010359160602092743,
+      "tapeNode": 0.0011425644624978304,
+      "distinct": 2,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -0.5,
+      "levelNode": 0.6152575612068176,
+      "tapeNode": 1.3922382593154907,
+      "distinct": 23,
+      "reads": 23
+    },
+    {
+      "shape": "square",
+      "level": -3,
+      "levelNode": 0.5965563058853149,
+      "tapeNode": 1.0902061462402344,
+      "distinct": 23,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -6,
+      "levelNode": 0.5729036331176758,
+      "tapeNode": 0.8015996217727661,
+      "distinct": 23,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -9,
+      "levelNode": 0.5480652451515198,
+      "tapeNode": 0.5826488733291626,
+      "distinct": 24,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -12,
+      "levelNode": 0.5225061178207397,
+      "tapeNode": 0.4203066825866699,
+      "distinct": 24,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -15,
+      "levelNode": 0.49631500244140625,
+      "tapeNode": 0.3014443516731262,
+      "distinct": 23,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -18,
+      "levelNode": 0.4694667160511017,
+      "tapeNode": 0.21542119979858398,
+      "distinct": 23,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -21,
+      "levelNode": 0.44137367606163025,
+      "tapeNode": 0.15348681807518005,
+      "distinct": 24,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -24,
+      "levelNode": 0.3857433497905731,
+      "tapeNode": 0.10917818546295166,
+      "distinct": 22,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -27,
+      "levelNode": 0.32962438464164734,
+      "tapeNode": 0.07753448188304901,
+      "distinct": 19,
+      "reads": 23
+    },
+    {
+      "shape": "square",
+      "level": -30,
+      "levelNode": 0.2844350337982178,
+      "tapeNode": 0.05502450093626976,
+      "distinct": 17,
+      "reads": 23
+    },
+    {
+      "shape": "square",
+      "level": -36,
+      "levelNode": 0.220087468624115,
+      "tapeNode": 0.027654465287923813,
+      "distinct": 16,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -42,
+      "levelNode": 0.161784365773201,
+      "tapeNode": 0.013879567384719849,
+      "distinct": 16,
+      "reads": 23
+    },
+    {
+      "shape": "square",
+      "level": -48,
+      "levelNode": 0.10728174448013306,
+      "tapeNode": 0.006961142178624868,
+      "distinct": 13,
+      "reads": 24
+    },
+    {
+      "shape": "square",
+      "level": -54,
+      "levelNode": 0.06365949660539627,
+      "tapeNode": 0.0034900314640253782,
+      "distinct": 15,
+      "reads": 23
+    },
+    {
+      "shape": "square",
+      "level": -60,
+      "levelNode": 0.024717256426811218,
+      "tapeNode": 0.0017494842177256942,
+      "distinct": 11,
+      "reads": 23
+    }
+  ]
+}

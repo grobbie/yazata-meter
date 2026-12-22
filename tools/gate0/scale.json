@@ -1,0 +1,112 @@
+{
+  "rate": 48000,
+  "ascending": true,
+  "gapSeconds": 1.5,
+  "rows": [
+    {
+      "level": -60,
+      "trackLevel": 0,
+      "trackPeak": 0.0000026747584342956543,
+      "masterLevel": 0.4995858371257782,
+      "masterPeak": 0.5138643980026245
+    },
+    {
+      "level": -54,
+      "trackLevel": 0.03896079212427139,
+      "trackPeak": 0.038963694125413895,
+      "masterLevel": 0.6276944279670715,
+      "masterPeak": 0.8560600876808167
+    },
+    {
+      "level": -48,
+      "trackLevel": 0.07792183011770248,
+      "trackPeak": 0.07792475819587708,
+      "masterLevel": 0.6248749494552612,
+      "masterPeak": 0.6248895525932312
+    },
+    {
+      "level": -42,
+      "trackLevel": 0.1272723525762558,
+      "trackPeak": 0.1272764801979065,
+      "masterLevel": 0.6655858159065247,
+      "masterPeak": 0.8645480871200562
+    },
+    {
+      "level": -36,
+      "trackLevel": 0.18181784451007843,
+      "trackPeak": 0.18182235956192017,
+      "masterLevel": 0.19574880599975586,
+      "masterPeak": 0.19574880599975586
+    },
+    {
+      "level": -30,
+      "trackLevel": 0.2424238622188568,
+      "trackPeak": 0.24242840707302094,
+      "masterLevel": 0.25812387466430664,
+      "masterPeak": 0.26275333762168884
+    },
+    {
+      "level": -24,
+      "trackLevel": 0.31818127632141113,
+      "trackPeak": 0.3181881010532379,
+      "masterLevel": 0.3410812318325043,
+      "masterPeak": 0.34806931018829346
+    },
+    {
+      "level": -20,
+      "trackLevel": 0.3939399719238281,
+      "trackPeak": 0.3939518928527832,
+      "masterLevel": 0.43811291456222534,
+      "masterPeak": 0.4525899291038513
+    },
+    {
+      "level": -18,
+      "trackLevel": 0.45454442501068115,
+      "trackPeak": 0.45455795526504517,
+      "masterLevel": 0.49755242466926575,
+      "masterPeak": 0.5122124552726746
+    },
+    {
+      "level": -12,
+      "trackLevel": 0.6363625526428223,
+      "trackPeak": 0.636376142501831,
+      "masterLevel": 0.5744789242744446,
+      "masterPeak": 0.6883835196495056
+    },
+    {
+      "level": -9,
+      "trackLevel": 0.7272716760635376,
+      "trackPeak": 0.7272852659225464,
+      "masterLevel": 0.5999822020530701,
+      "masterPeak": 0.7326458096504211
+    },
+    {
+      "level": -6,
+      "trackLevel": 0.8181807398796082,
+      "trackPeak": 0.8181943297386169,
+      "masterLevel": 0.6243892908096313,
+      "masterPeak": 0.7814925909042358
+    },
+    {
+      "level": -3,
+      "trackLevel": 0.9090898633003235,
+      "trackPeak": 0.909103512763977,
+      "masterLevel": 0.6473888158798218,
+      "masterPeak": 0.8273166418075562
+    },
+    {
+      "level": -1,
+      "trackLevel": 0.9696958661079407,
+      "trackPeak": 0.9697095155715942,
+      "masterLevel": 0.6616721153259277,
+      "masterPeak": 0.6622171401977539
+    },
+    {
+      "level": -0.5,
+      "trackLevel": 0.9848474264144897,
+      "trackPeak": 0.9848610162734985,
+      "masterLevel": 0.6651298999786377,
+      "masterPeak": 0.8346135020256042
+    }
+  ]
+}

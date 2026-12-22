@@ -244,6 +244,18 @@ pub unsafe extern "C" fn wsm_vu_free(vu: *mut VuBallistics) {
 
 // ---- scalars -------------------------------------------------------------------------------
 
+/// A meter percent (what the engine publishes, `units = "percent"`) to dBFS.
+#[no_mangle]
+pub extern "C" fn wsm_meter_percent_to_dbfs(percent: f32) -> f32 {
+    crate::meter_scale::meter_percent_to_dbfs(percent)
+}
+
+/// dBFS to the meter percent the engine would publish for it.
+#[no_mangle]
+pub extern "C" fn wsm_dbfs_to_meter_percent(dbfs: f32) -> f32 {
+    crate::meter_scale::dbfs_to_meter_percent(dbfs)
+}
+
 #[no_mangle]
 pub extern "C" fn wsm_clamp_calibration_dbfs(dbfs: f32) -> f32 {
     scale::clamp_calibration_dbfs(dbfs)

@@ -22,11 +22,11 @@ pub fn clamp_calibration_dbfs(dbfs: f32) -> f32 {
     dbfs.clamp(MIN_CALIBRATION_DBFS, MAX_CALIBRATION_DBFS)
 }
 
-/// Linear amplitude (what the engine meter publishes, `0..1`) to dBFS.
+/// Linear amplitude to dBFS.
 ///
-/// This is the single conversion point for the engine's meter scale. It assumes the meter is a
-/// linear amplitude, which Gate 0 measures on the installed build; if the measurement says
-/// otherwise, this function is the only thing that changes.
+/// For **rendered audio** — the true-peak path — where the value really is a linear sample
+/// amplitude. It is *not* the conversion for the engine's meters: those publish a percent of
+/// LUNA's meter bar, which is a different quantity entirely.
 pub fn linear_to_dbfs(linear: f32) -> f32 {
     let magnitude = if linear.is_finite() { linear.abs() } else { 0.0 };
     20.0 * magnitude.max(MIN_LINEAR).log10()

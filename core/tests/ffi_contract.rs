@@ -138,3 +138,14 @@ fn scalars_match_the_library() {
     assert_eq!(wsm_oversampling_factor(48_000), 4);
     assert_eq!(wsm_oversampling_factor(192_000), 1);
 }
+
+#[test]
+fn the_meter_scale_crosses_the_abi() {
+    // Values measured on LUNA 3.1.3 with a known tone: the whole point of Gate 0.
+    assert!((wsm_meter_percent_to_dbfs(0.454545) + 18.0).abs() < 0.01);
+    assert!((wsm_meter_percent_to_dbfs(0.818182) + 6.0).abs() < 0.01);
+    assert!((wsm_meter_percent_to_dbfs(0.363636) + 21.0).abs() < 0.01);
+    assert!((wsm_meter_percent_to_dbfs(0.145455) + 40.0).abs() < 0.05);
+    assert_eq!(wsm_meter_percent_to_dbfs(0.0), f32::NEG_INFINITY);
+    assert!((wsm_dbfs_to_meter_percent(-18.0) - 0.454545).abs() < 0.0001);
+}

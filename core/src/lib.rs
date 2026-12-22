@@ -26,6 +26,7 @@
 #[allow(unsafe_code)]
 pub mod ffi;
 
+pub mod meter_scale;
 pub mod scale;
 pub mod truepeak;
 pub mod vu;

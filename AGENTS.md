@@ -158,6 +158,13 @@ Learned by measurement, not from the docs — each one changed a design.
    `f32::MAX / 4`. The clamp is in `attenuated_to_dbtp`; do not remove it.
 9. **The engine's `realTime` flag was an implicit default.** Both modes must produce the *same*
    measurement — asserted as an equality of every reported field, not as "both paths ran".
+10. **Never symlink the project into LUNA's Add Ons folder.** LUNA loads every manifest it finds
+    there, and the project's `node_modules` contains the SDK's own examples project, whose manifest
+    declares UA's developer Add Ons under `com.uaudio.builder.*` — several hundred
+    "duplicate Add On id" warnings per launch, and a `com.uaudio.builder.import` that may not be the
+    real one. Use `tools/install-dev.sh`: it packs first, so LUNA sees only what ships. The symlink
+    had been there for the whole project — it only became a problem once `npm install` put the SDK
+    into `node_modules`.
 
 ---
 

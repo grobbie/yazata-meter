@@ -61,16 +61,6 @@ const CARD_STOPS: [(f32, Color32); 3] = [
     (0.7, Color32::from_rgb(0xe8, 0xdf, 0xc6)),
     (1.0, Color32::from_rgb(0xd9, 0xcf, 0xb2)),
 ];
-/// The light falling on the dial from above: a warm highlight at the top of the face that fades
-/// out by about two-thirds of the way down, as a lamp over a tape-machine meter would throw it.
-/// (A function, not a const: `from_rgba_unmultiplied` is not const.)
-fn light_stops() -> [(f32, Color32); 3] {
-    [
-        (0.0, Color32::from_rgba_unmultiplied(255, 250, 232, 110)),
-        (0.35, Color32::from_rgba_unmultiplied(255, 250, 232, 44)),
-        (0.62, Color32::from_rgba_unmultiplied(255, 250, 232, 0)),
-    ]
-}
 /// The needle's hub, as on the Add-On's `.hub` / `.hub-inner`.
 const HUB: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1f);
 const HUB_INNER: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4f);
@@ -582,8 +572,8 @@ fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool,
 
     let dial = frame.shrink2(Vec2::new(10.0 * scale, 14.0 * scale));
     rounded_vertical_gradient(painter, dial, 8.0 * scale, &CARD_STOPS);
-    // The light from above, on top of the card, still inside the rounded dial.
-    rounded_vertical_gradient(painter, dial, 8.0 * scale, &light_stops());
+    // The internal lamp behind the dial, warming it from below.
+    lamp_glow(painter, frame, dial, 8.0 * scale);
     painter.rect_stroke(
         dial,
         CornerRadius::same(8),
@@ -771,6 +761,49 @@ fn lerp_colour(from: Color32, to: Color32, t: f32) -> Color32 {
         mix(from.b(), to.b()),
         mix(from.a(), to.a()),
     )
+}
+
+/// The dial's internal lamp: a warm glow at the bottom centre of the face, bright at the centre
+/// and falling to nothing at 75% of the dial's width — the Add-On's `.lamp` radial gradient
+/// (centre 0.5, 0.82, r 0.75, #fff3c4 at 0.85 opacity). Drawn as concentric circles clipped to
+/// the dial, then the four corner spandrels are repainted with the frame colour so the light
+/// stays inside the rounded face.
+fn lamp_glow(painter: &Painter, frame: Rect, dial: Rect, corner_radius: f32) {
+    let centre = Pos2::new(dial.center().x, dial.bottom() - dial.height() * 0.18);
+    let radius = dial.width() * 0.75;
+    let steps = 32;
+    let clipped = painter.with_clip_rect(dial);
+    for step in (1..=steps).rev() {
+        let t = step as f32 / steps as f32;
+        let alpha = (215.0 * (1.0 - t).powf(1.8)) as u8;
+        clipped.circle_filled(
+            centre,
+            radius * t,
+            Color32::from_rgba_unmultiplied(255, 243, 196, alpha),
+        );
+    }
+
+    let r = corner_radius.min(dial.width() * 0.5).min(dial.height() * 0.5);
+    let frame_colour = |y: f32| {
+        gradient_at(&ALU_STOPS, ((y - frame.top()) / frame.height()).clamp(0.0, 1.0))
+    };
+    let pi = std::f32::consts::PI;
+    let corners = [
+        (Pos2::new(dial.left(), dial.top()), Pos2::new(dial.left() + r, dial.top() + r), pi, 1.5 * pi),
+        (Pos2::new(dial.right(), dial.top()), Pos2::new(dial.right() - r, dial.top() + r), 1.5 * pi, 2.0 * pi),
+        (Pos2::new(dial.right(), dial.bottom()), Pos2::new(dial.right() - r, dial.bottom() - r), 0.0, pi * 0.5),
+        (Pos2::new(dial.left(), dial.bottom()), Pos2::new(dial.left() + r, dial.bottom() - r), pi * 0.5, pi),
+    ];
+    for (corner, arc_centre, from, to) in corners {
+        let mut points = Vec::with_capacity(11);
+        let arc_steps = 8;
+        for step in 0..=arc_steps {
+            let angle = from + (to - from) * step as f32 / arc_steps as f32;
+            points.push(arc_centre + Vec2::new(r * angle.cos(), r * angle.sin()));
+        }
+        points.push(corner);
+        painter.add(egui::Shape::convex_polygon(points, frame_colour(corner.y), Stroke::NONE));
+    }
 }
 
 #[cfg(test)]
@@ -1100,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dial_is_lit_from_above() {
+    fn the_dial_has_an_internal_lamp() {
         let shared = Shared::default();
         let ctx = test_ctx();
         let mut input = egui::RawInput::default();
@@ -1110,20 +1143,23 @@ mod tests {
             draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, MODE_VU, None);
         });
         output.textures_delta.clear();
-        let mut light_bands: Vec<(f32, u8)> = Vec::new();
+        let mut lamp_circles: Vec<(Pos2, f32, u8)> = Vec::new();
         for clipped in output.shapes {
-            if let egui::Shape::Rect(rect) = clipped.shape {
-                // The translucent highlight bands over the dial (the opaque card bands have a=255).
-                if rect.rect.left() >= 26.0 && rect.fill.a() < 255 {
-                    light_bands.push((rect.rect.center().y, rect.fill.a()));
+            if let egui::Shape::Circle(circle) = clipped.shape {
+                let c = circle.fill;
+                // Warm (#fff3c4) and translucent: the lamp, not the opaque hub or the LEDs.
+                if c.a() < 255 && c.a() > 0 {
+                    lamp_circles.push((circle.center, circle.radius, c.a()));
                 }
             }
         }
-        assert!(light_bands.len() > 100, "light bands: {}", light_bands.len());
-        let top = light_bands.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
-        let bottom = light_bands.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
-        assert!(top > bottom, "the light should fade downwards: top {top}, bottom {bottom}");
-        assert!(top >= 100, "the top should be a visible highlight, got alpha {top}");
+        // 32 circles per face, but the innermost two round to alpha 0 and are skipped: 30 x 2.
+        assert_eq!(lamp_circles.len(), 60, "lamp circles: {}", lamp_circles.len());
+        // The brightest one is at the bottom centre of a dial (y well below the dial's middle).
+        let (centre, _, alpha) = *lamp_circles.iter().max_by_key(|(_, _, a)| *a).unwrap();
+        assert!(alpha >= 150, "the lamp should be a visible glow, got alpha {alpha}");
+        assert!(centre.y > 200.0, "the lamp sits low in the dial, at y {}", centre.y);
+        assert!(centre.x > 100.0 && centre.x < 170.0, "centre x {} should be the left dial's centre", centre.x);
     }
 
     #[test]

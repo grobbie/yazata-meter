@@ -113,9 +113,18 @@ impl Display {
         let dt = dt.clamp(0.001, 0.1);
         let alpha = 1.0 - (-dt / NEEDLE_GLIDE_SECONDS).exp();
         for channel in 0..2 {
+            // `vu()` is -inf in silence, and `(-inf) - (-inf)` is NaN — which would leave the
+            // needle un-drawable forever. Treat silence as the bottom of the scale, and recover
+            // if the glide is ever non-finite.
             let target = shared.vu(channel);
-            self.vu[channel] += (target - self.vu[channel]) * alpha;
+            let target = if target.is_finite() { target } else { -120.0 };
+            if self.vu[channel].is_finite() {
+                self.vu[channel] += (target - self.vu[channel]) * alpha;
+            } else {
+                self.vu[channel] = target;
+            }
             let peak = shared.peak_now(channel);
+            let peak = if peak.is_finite() { peak } else { -120.0 };
             if peak >= self.ladder[channel] {
                 self.ladder[channel] = peak;
             } else {
@@ -1029,6 +1038,27 @@ mod tests {
             display.follow(&shared, 0.016);
         }
         assert!(display.vu[0] > -20.0 && display.vu[0] < 0.5, "{}", display.vu[0]);
+    }
+
+    #[test]
+    fn the_display_stays_finite_in_silence() {
+        // Silence is -inf in the shared state; (-inf) - (-inf) is NaN, which once left the
+        // needle un-drawable until the plugin was reloaded.
+        let shared = Shared::default();
+        shared.vu_db[0].store(f32::NEG_INFINITY, Ordering::Relaxed);
+        shared.vu_db[1].store(f32::NEG_INFINITY, Ordering::Relaxed);
+        shared.peak_now_db[0].store(f32::NEG_INFINITY, Ordering::Relaxed);
+        shared.peak_now_db[1].store(f32::NEG_INFINITY, Ordering::Relaxed);
+        let mut display = Display::snap(&shared);
+        for _ in 0..5 {
+            display.follow(&shared, 0.016);
+        }
+        assert!(display.vu[0].is_finite() && display.vu[1].is_finite(), "{:?}", display.vu);
+        assert!(display.ladder[0].is_finite(), "{:?}", display.ladder);
+        // A signal after silence still moves the needle from the bottom of the scale.
+        shared.vu_db[0].store(0.0, Ordering::Relaxed);
+        display.follow(&shared, 0.016);
+        assert!(display.vu[0] > -120.0 && display.vu[0] < 0.0, "{}", display.vu[0]);
     }
 
     #[test]

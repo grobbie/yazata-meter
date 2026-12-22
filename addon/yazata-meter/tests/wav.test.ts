@@ -93,4 +93,28 @@ describe('the WAV reader', () => {
     expect(audio.samples[1]).toBe(0);
     expect(audio.samples[2]).toBe(1);
   });
+
+  it('reads a WAVE_FORMAT_EXTENSIBLE render, which is what the engine writes', () => {
+    // Measured from a real render on disk: LUNA writes 0xFFFE with an IEEE-float sub-format, a
+    // `fact` chunk, and JUNK/LIST chunks around the audio. The real format lives at fmt+24, so a
+    // reader that trusted the format tag would reject every render the engine produces.
+    const samples = [0.5, -0.5, 0.25, -0.25, 0, 0];
+    const plain = decodeWav(buildWav({ samples, channels: 2 }));
+    const extensible = decodeWav(buildWav({ samples, channels: 2, extensible: true }));
+    expect(extensible.format).toBe('float32');
+    expect(extensible.channels).toBe(2);
+    expect(extensible.frames).toBe(plain.frames);
+    expect(Array.from(extensible.samples)).toEqual(Array.from(plain.samples));
+    // And the same wrapping for integer audio, with an integer sub-format. The builder's samples
+    // are in the format's own units, so an int16 fixture carries integers.
+    const integer = decodeWav(
+      buildWav({ samples: [16_384, -16_384, 8_192, -8_192, 0, 0], channels: 2, format: 'int16', extensible: true }),
+    );
+    expect(integer.format).toBe('int16');
+    expect(integer.samples[0]).toBeCloseTo(0.5, 3);
+    // A format tag this reader genuinely cannot handle is still refused, and says so.
+    const bogus = buildWav({ samples, channels: 2, extensible: true });
+    new DataView(bogus).setUint16(44, 7, true); // sub-format: 7 is not a wave format we can read
+    expect(() => decodeWav(bogus)).toThrow();
+  });
 });

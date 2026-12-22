@@ -50,7 +50,12 @@ function harness(options: {
   const bounces: BounceCall[] = [];
   const served: string[] = [];
   const removed: string[] = [];
-  const audio = buildWav(options.audio ?? quarterRateSine({ frames: 8192, channels: 2, truePeakDbtp: TRUE_PEAK_DBTP }));
+  // The default fixture is the shape the engine writes: WAVE_FORMAT_EXTENSIBLE, 32-bit float, with
+  // a fact chunk. A plain-float render is the exception, not the rule.
+  const audio = buildWav(
+    options.audio ??
+      quarterRateSine({ frames: 8192, channels: 2, truePeakDbtp: TRUE_PEAK_DBTP, extensible: true }),
+  );
 
   const session = {
     uid: SESSION_UID,
@@ -119,6 +124,31 @@ describe('the true-peak scan', () => {
     expect(result.format).toBe('float32');
     expect(result.oversampled).toBe(true);
     expect(fake.served).toHaveLength(1);
+  });
+
+  it('measures a render written the way the engine writes one', async () => {
+    // The engine's renders are WAVE_FORMAT_EXTENSIBLE, with the real format in the sub-format GUID
+    // and JUNK, fact and LIST chunks around the audio — measured from a real render on disk (see
+    // tools/measure-render.mjs). A reader that took the format tag at face value would reject every
+    // one of them, so the fixture in this suite is that shape by default.
+    const { result, fake } = await scan({
+      audio: { ...quarterRateSine({ frames: 2048, channels: 2, truePeakDbtp: TRUE_PEAK_DBTP }), extensible: true, extraChunk: true },
+    });
+    const header = new DataView(fake.audio);
+    const fmtSize = header.getUint32(16, true);
+    expect(header.getUint16(20, true)).toBe(0xfffe); // the fixture really is extensible
+    expect(fmtSize).toBe(40); // with a long format chunk, as the engine writes
+    const factAt = 20 + fmtSize;
+    expect(
+      String.fromCharCode(
+        header.getUint8(factAt),
+        header.getUint8(factAt + 1),
+        header.getUint8(factAt + 2),
+        header.getUint8(factAt + 3),
+      ),
+    ).toBe('fact');
+    expect(result.format).toBe('float32');
+    expect(result.dbtp).toBeCloseTo(TRUE_PEAK_DBTP, 1);
   });
 
   it('writes the render outside the project, keyed by session', async () => {

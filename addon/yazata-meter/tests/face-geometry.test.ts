@@ -68,19 +68,32 @@ describe('the VU face geometry', () => {
   });
 
   it('keeps the signature inside the face and clear of the needle', () => {
-    const { x, y, ascender, descender } = FACE_GEOMETRY.signature;
+    const { x, y, ascender, descender, width } = FACE_GEOMETRY.signature;
     const top = y - ascender;
     const bottom = y + descender;
-    expect(x).toBeGreaterThanOrEqual(face.left + 4);
-    expect(top).toBeGreaterThanOrEqual(face.top + 4);
-    expect(bottom).toBeLessThanOrEqual(face.bottom - 4);
+    const left = x - width / 2;
+    const right = x + width / 2;
     // The strongest statement here: the needle runs straight from the pivot to a tip at most
     // needleLength away, so nothing above pivot.y - needleLength can ever be crossed by it — at
-    // any reading, including 0 VU where it points straight up.
+    // any reading, including 0 VU where it points straight up through the middle of the face.
     const needleCeiling = pivot.y - FACE_GEOMETRY.needleLength;
     expect(bottom).toBeLessThanOrEqual(needleCeiling);
-    // And it begins outside the tick ring, so the scale's arc cannot run through it.
-    expect(Math.hypot(x - pivot.x, top - pivot.y)).toBeGreaterThan(FACE_GEOMETRY.tickOuter);
+    // The arc's highest point is at the pivot's own height minus the tick radius; the ink must be
+    // clear of that too, or it would sit on the scale.
+    expect(bottom).toBeLessThanOrEqual(pivot.y - FACE_GEOMETRY.tickOuter);
+    // Every corner of the ink box: inside the frame, and outside the tick ring.
+    for (const [cornerX, cornerY] of [
+      [left, top],
+      [right, top],
+      [left, bottom],
+      [right, bottom],
+    ]) {
+      expect(insideFace({ x: cornerX, y: cornerY }), `corner ${cornerX},${cornerY}`).toBe(true);
+      expect(
+        Math.hypot(cornerX - pivot.x, cornerY - pivot.y),
+        `corner ${cornerX},${cornerY} must be outside the scale ring`,
+      ).toBeGreaterThan(FACE_GEOMETRY.tickOuter);
+    }
   });
 
   it('draws the whole frame inside the viewBox', () => {

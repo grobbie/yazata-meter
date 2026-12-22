@@ -33,21 +33,20 @@ const NUMERAL_RADIUS_FAR = 109;
 const RED_BAND_RADIUS = TICK_OUTER + 5;
 const LABEL_POSITION = { x: 30, y: 190 };
 /**
- * The maker's signature, in the upper left of the face.
+ * The maker's signature, centred on the face and printed above the scale.
  *
- * Not the top centre, which is the obvious place for a maker's name and the wrong one: at 0 VU —
- * the commonest reading on a calibrated meter — the needle points straight up into exactly that
- * space. The needle is a straight line from the pivot to a tip at most `NEEDLE_LENGTH` away, so it
- * can never rise above `PIVOT.y - NEEDLE_LENGTH`; the signature's lowest point is kept above that,
- * which makes the placement a fact rather than a judgement. `ascender` and `descender` are its
- * glyph box around the baseline, for the same reason.
+ * Centred is only safe because of where it sits vertically, and that is the point of the ceiling
+ * below: the needle is a straight line from the pivot to a tip at most `NEEDLE_LENGTH` away, so it
+ * exists only at `y >= PIVOT.y - NEEDLE_LENGTH` (53). Ink held above that line cannot be crossed at
+ * any reading — including 0 VU, where the needle points straight up through the middle of the face.
+ * The arc's own highest point is at y = 62, below the ink as well.
  *
- * The size is set by the same ceiling, not by taste: Sacramento's ink spans about 1.45em, and the
- * band between the face's top edge and that ceiling is 34 units, so 22 is the largest size that
- * fits with margin at both ends. Measured from the rendered text, not assumed from the font's
- * nominal size — the first attempt at 28 units reached 3.9 units into the needle's reach.
+ * `ascender`, `descender` and `width` are the ink box around the baseline, taken from the rendered
+ * text rather than from the nominal font size: Sacramento's ink spans about 1.45em, so the size is
+ * bounded by the band between the face's top edge and that ceiling (34 units, which leaves 20 for
+ * the type). `tests/face-geometry.test.ts` checks the four corners of this box.
  */
-const SIGNATURE = { x: 26, y: 40, size: 22, text: 'Yazata', ascender: 20, descender: 12 };
+const SIGNATURE = { x: 120, y: 40, size: 20, text: 'Yazata', ascender: 19, descender: 11, width: 54 };
 const NEEDLE_LENGTH = 141;
 const SWEEP_DEG = 90; // -45 .. +45, from the bottom of the scale to the top
 const MIN_DEG = -45;
@@ -173,7 +172,7 @@ export function createVuFace(label: string, core: MeterCore): VuFace {
     ${redBand}
     ${majorTicks}
   </g>
-  <text class="signature" x="${SIGNATURE.x}" y="${SIGNATURE.y}" font-size="${SIGNATURE.size}">${SIGNATURE.text}</text>
+  <text class="signature" x="${SIGNATURE.x}" y="${SIGNATURE.y}" font-size="${SIGNATURE.size}" text-anchor="middle">${SIGNATURE.text}</text>
   <text class="face-label" x="${LABEL_POSITION.x}" y="${LABEL_POSITION.y}" text-anchor="start">${label}</text>
   <g class="needle">
     <line class="needle-body" x1="${PIVOT.x}" y1="${PIVOT.y}"

@@ -18,11 +18,21 @@
  * number is live.
  */
 
-import type { MeterCore } from './core/core';
-import { decodeWav, type DecodedAudio } from './wav';
+import type { MeterCore, TruePeakMeterHandle } from './core/core';
+import { decodeWavFrames, IncompleteWavHeader, parseWavHeader, type DecodedAudio, type WavHeader } from './wav';
 
 /** Frames per block handed to the core. Comfortably inside the core's transfer buffer. */
 const BLOCK_FRAMES = 8192;
+
+/** How much of the render is read to find its header, and the most that will be read looking. */
+const HEADER_PROBE_BYTES = 64 * 1024;
+const MAX_HEADER_BYTES = 1024 * 1024;
+
+/** Reads `length` bytes of a served file from `offset`. A short read means the file ended. */
+export type RangeReader = (url: string, offset: number, length: number) => Promise<ArrayBuffer>;
+
+const now = (): number =>
+  typeof performance === 'object' && typeof performance.now === 'function' ? performance.now() : Date.now();
 
 /**
  * Where the scan render is written.
@@ -43,18 +53,6 @@ export function primaryScanPath(sessionUid: string): string {
 }
 
 export const SCAN_FILE_NAME = 'yzm-truepeak-scan.wav';
-
-/**
- * The longest render the scanner will measure.
- *
- * The whole render is downloaded, decoded and measured synchronously on the page's thread, so this
- * is really a bound on how long the panel can be unresponsive: at 44.1 kHz stereo this is about
- * 26 M frames (210 MB of float samples, a second or two of DSP). It exists because a review pointed
- * out that an unbounded render — a very long session, or a corrupt header claiming one — would lock
- * LUNA's view with no way out but waiting. A session longer than this is refused with a message
- * rather than attempted.
- */
-export const MAX_RENDER_SECONDS = 600;
 
 /**
  * The most channels the scanner will measure — the core's own limit, named once so the reader's
@@ -103,28 +101,42 @@ export interface ScanOptions {
    */
   realTime?: boolean;
   /**
-   * Reads the served render. Injectable for one reason: the real implementation is an
-   * XMLHttpRequest against a `ua-content://` URL, a scheme only LUNA's own web view can load, so
+   * Reads a byte range of the served render. Injectable for one reason: the real implementation is
+   * an XMLHttpRequest against a `ua-content://` URL, a scheme only LUNA's own web view can load, so
    * this is the single step of the scan that cannot run outside LUNA. Everything around it —
    * render, serve, parse, measure, hold — is exercised in tests through this seam.
    */
-  readBytes?: (url: string) => Promise<ArrayBuffer>;
+  readRange?: RangeReader;
 }
 
-/** `fetch()` refuses LUNA's `ua-content://` URLs (fact 114); XMLHttpRequest loads them. */
-function readArrayBuffer(url: string): Promise<ArrayBuffer> {
+/**
+ * Reads a byte range of a served render.
+ *
+ * `fetch()` refuses LUNA's `ua-content://` URLs (fact 114), and XHR is the documented way to load
+ * them. The engine's handler answers a single `bytes=` range with `206` and a `Content-Range`, a
+ * range that starts past the end with `416`, and anything else with `200` — so a `200` (or the `0`
+ * some engines give a local file) means the range was ignored and the whole file came back, which
+ * is sliced to the window asked for. Not ranged reads, but not wrong either.
+ */
+function readRange(url: string, offset: number, length: number): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open('GET', url, true);
     request.responseType = 'arraybuffer';
+    request.setRequestHeader('Range', `bytes=${offset}-${offset + length - 1}`);
     request.onload = () => {
-      // Some engines answer 0 for a local file; anything in the 2xx range, or 0, is a body.
-      if (request.status === 0 || (request.status >= 200 && request.status < 300)) {
-        if (request.response) resolve(request.response as ArrayBuffer);
-        else reject(new Error('the scan render came back empty'));
-      } else {
-        reject(new Error(`reading the scan render failed with status ${request.status} at ${url}`));
+      if (request.status === 416) {
+        // The file ended before the range did.
+        resolve(new ArrayBuffer(0));
+        return;
       }
+      if (request.status === 0 || (request.status >= 200 && request.status < 300)) {
+        const body = (request.response as ArrayBuffer | null) ?? new ArrayBuffer(0);
+        if (request.status === 206) resolve(body);
+        else resolve(body.slice(offset, offset + length));
+        return;
+      }
+      reject(new Error(`reading the scan render failed with status ${request.status} at ${url}`));
     };
     request.onerror = () => reject(new Error(`reading the scan render failed at ${url}`));
     request.ontimeout = () => reject(new Error('reading the scan render timed out'));
@@ -141,7 +153,7 @@ function readArrayBuffer(url: string): Promise<ArrayBuffer> {
 export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeakScan> {
   const { session, luna, core, addOnId, onProgress } = options;
   const report = (progress: ScanProgress): void => onProgress?.(progress);
-  const readBytes = options.readBytes ?? readArrayBuffer;
+  const read = options.readRange ?? readRange;
   // Offline unless asked otherwise: it is far quicker than real time, and the measurement is the
   // same either way.
   const realTime = options.realTime === true;
@@ -184,52 +196,107 @@ export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeak
     throw new Error(`the main bus could not be rendered for a true-peak scan (${detail})`);
   }
 
-  report({ stage: 'reading', detail: 'reading the render' });
-  const audio = decodeWav(
-    await readBytes(url),
-    // The panel downloads and measures this render on its own thread, so what it will accept is
-    // bounded by what it can do without freezing LUNA's view: this core's channel count, and a
-    // documented length. Both are enforced by the reader before it allocates — so by here, channels
-    // are already within the core's limit and the earlier check that said so has been removed
-    // rather than left to look like a guard that can never fire.
-    { maxChannels: MAX_RENDER_CHANNELS, maxSeconds: MAX_RENDER_SECONDS },
-  );
+  report({ stage: 'reading', detail: 'reading the render header' });
+  const { header, ready } = await readRenderHeader(read, url);
 
+  // The measurement reads the render in blocks and feeds each to the core, which keeps its filter
+  // history across calls. That is what makes a long session measurable: memory is one block
+  // regardless of the render's length, and the page yields between blocks so LUNA's view paints
+  // and the panel can report progress instead of looking hung.
   report({ stage: 'measuring', detail: 'measuring true peak', fraction: 0 });
-  const meter = core.createTruePeakMeter(audio.channels, audio.sampleRate);
+  const meter = core.createTruePeakMeter(header.channels, header.sampleRate);
   try {
-    const seconds = audio.frames / audio.sampleRate;
-    for (let start = 0; start < audio.frames; start += BLOCK_FRAMES) {
-      const frames = Math.min(BLOCK_FRAMES, audio.frames - start);
-      const from = start * audio.channels;
-      const block = new Float32Array(frames * audio.channels);
-      block.set(audio.samples.subarray(from, from + frames * audio.channels));
-      meter.add(block, frames);
-      // Report at most every few blocks: a progress callback per 8192 frames of an hour-long
-      // render would be thousands of DOM writes.
-      if (start % (BLOCK_FRAMES * 8) === 0) {
-        report({
-          stage: 'measuring',
-          detail: `${((start / audio.frames) * 100).toFixed(0)}%`,
-          fraction: start / audio.frames,
-        });
-      }
-    }
-
+    const measured = await measureBlocks({ header, ready, read, url, meter, report });
     report({ stage: 'done', detail: 'measured' });
     return {
-      dbtp: meter.dbtp(),
-      sampleDbfs: meter.samplePeakDbfs(),
-      channels: audio.channels,
-      sampleRate: audio.sampleRate,
-      frames: audio.frames,
-      seconds,
-      oversampled: meter.oversampled(),
-      format: audio.format,
+      dbtp: measured.dbtp,
+      sampleDbfs: measured.sampleDbfs,
+      channels: header.channels,
+      sampleRate: header.sampleRate,
+      frames: header.frames,
+      seconds: header.frames / header.sampleRate,
+      oversampled: measured.oversampled,
+      format: header.format,
       path: file,
       realTime,
     };
   } finally {
     meter.dispose();
   }
+}
+
+/**
+ * Reads until the render's header parses, or gives up.
+ *
+ * A `fmt ` chunk can sit behind a long `LIST` (LUNA writes one), so the probe doubles until the
+ * header is found rather than assuming it fits in one read. `ready` is the probe back when it
+ * happens to contain the whole of the audio too, which it does for a short render — then the scan
+ * needs one request and not two.
+ */
+async function readRenderHeader(read: RangeReader, url: string): Promise<{ header: WavHeader; ready?: ArrayBuffer }> {
+  let probeBytes = HEADER_PROBE_BYTES;
+  for (;;) {
+    const bytes = await read(url, 0, probeBytes);
+    try {
+      const header = parseWavHeader(bytes, { maxChannels: MAX_RENDER_CHANNELS });
+      const whole = bytes.byteLength - header.dataOffset >= header.frames * header.bytesPerFrame;
+      return { header, ready: whole ? bytes : undefined };
+    } catch (error) {
+      if (!(error instanceof IncompleteWavHeader) || probeBytes >= MAX_HEADER_BYTES) throw error;
+      probeBytes = Math.min(probeBytes * 2, MAX_HEADER_BYTES);
+    }
+  }
+}
+
+/**
+ * Measures the render a block at a time.
+ *
+ * Two things matter here beyond correctness. The first is that a block is the only thing held at
+ * once, so a three-hour render costs the same memory as a three-second one. The second is the
+ * yield: the core runs on the page's only thread, so the loop hands control back once a frame's
+ * worth of work has gone by — about 12 ms — which is what keeps LUNA's view alive during a scan of
+ * a long session. Progress is reported when the whole percentage changes, so a long render costs a
+ * hundred callbacks rather than thousands.
+ */
+async function measureBlocks(options: {
+  header: WavHeader;
+  ready?: ArrayBuffer;
+  read: RangeReader;
+  url: string;
+  meter: TruePeakMeterHandle;
+  report: (progress: ScanProgress) => void;
+}): Promise<{ dbtp: number; sampleDbfs: number; oversampled: boolean }> {
+  const { header, ready, read, url, meter, report } = options;
+  const total = header.frames;
+  let frame = 0;
+  let lastPercent = -1;
+  let lastYield = now();
+
+  while (frame < total) {
+    const frames = Math.min(BLOCK_FRAMES, total - frame);
+    const at = header.dataOffset + frame * header.bytesPerFrame;
+    const bytes = ready ? ready.slice(at, at + frames * header.bytesPerFrame) : await read(url, at, frames * header.bytesPerFrame);
+    const block = decodeWavFrames(bytes, header, frames);
+    if (block.length !== frames * header.channels) {
+      throw new Error(
+        `the render ended after ${frame + Math.floor(block.length / header.channels)} of the ${total} frames its header declares`,
+      );
+    }
+    meter.add(block, frames);
+    frame += frames;
+
+    const percent = Math.round((frame / total) * 100);
+    if (percent !== lastPercent) {
+      lastPercent = percent;
+      report({ stage: 'measuring', detail: `${percent}%`, fraction: frame / total });
+    }
+    // Yielding every block would cost more in scheduling than the work it schedules; yielding
+    // never would freeze the view. One frame's worth of work is the line between the two.
+    if (now() - lastYield > 12) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      lastYield = now();
+    }
+  }
+
+  return { dbtp: meter.dbtp(), sampleDbfs: meter.samplePeakDbfs(), oversampled: meter.oversampled() };
 }

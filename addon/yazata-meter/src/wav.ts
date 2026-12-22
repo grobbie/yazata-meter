@@ -11,6 +11,10 @@
  * size that lies, or a file that is not a WAV at all produce a thrown Error with a message worth
  * showing a user — never a read past the end of the buffer and never a huge allocation from a
  * declared size.
+ *
+ * The parse is split so a long render can be read in blocks: `parseWavHeader` finds the format and
+ * where the audio starts; `decodeWavFrames` turns a block of audio bytes into samples. The
+ * whole-file `decodeWav` is those two composed, so there is one parser rather than two.
  */
 
 export interface DecodedAudio {
@@ -24,14 +28,40 @@ export interface DecodedAudio {
   samples: Float32Array;
 }
 
+/** Where the audio is and what shape it is, without the audio itself. */
+export interface WavHeader {
+  format: DecodedAudio['format'];
+  bytesPerSample: number;
+  channels: number;
+  sampleRate: number;
+  /** Byte offset of the first audio byte in the file. */
+  dataOffset: number;
+  /** Audio bytes the file declares. */
+  dataBytes: number;
+  bytesPerFrame: number;
+  /** Whole frames the declared audio contains. */
+  frames: number;
+}
+
+/**
+ * Thrown when the bytes offered do not yet contain the whole header — a chunk list can be long, so
+ * the caller reads more and asks again rather than treating it as a malformed file.
+ */
+export class IncompleteWavHeader extends Error {}
+
 /** Sane limits: anything outside these is a corrupt file rather than an unusual recording. */
 const LIMITS = {
   minSampleRate: 8_000,
   maxSampleRate: 384_000,
   maxChannels: 32,
-  /** 12 hours at 192 kHz stereo — far past any session, and a bound on the allocation. */
+  /** 12 hours at 192 kHz stereo. A sanity bound on a declared length, not a session limit. */
   maxFrames: 192_000 * 3600 * 12,
 };
+
+export interface DecodeLimits {
+  /** Refuse a file claiming more channels than this. */
+  maxChannels?: number;
+}
 
 function readAscii(view: DataView, offset: number, length: number): string {
   let text = '';
@@ -63,32 +93,20 @@ function describeFormat(view: DataView, fmtOffset: number, fmtSize: number): { f
 }
 
 /**
- * Decodes a WAV file. Throws with a readable message for anything it will not read; the caller
- * decides what to tell the user.
+ * Finds the format and the audio's position. Throws [`IncompleteWavHeader`] if the bytes given do
+ * not contain the whole header yet, and a plain Error for a file this reader will not read.
  */
-export interface DecodeLimits {
-  /** Refuse a file claiming more channels than this, before allocating for it. */
-  maxChannels?: number;
-  /**
-   * Refuse a file longer than this. The scanner downloads and measures a render on the main
-   * thread, so the length of a file it will accept is a bound on how long the panel can freeze.
-   */
-  maxSeconds?: number;
-}
-
-export function decodeWav(bytes: ArrayBuffer, limits: DecodeLimits = {}): DecodedAudio {
-  if (bytes.byteLength < 44) throw new Error('the file is too small to be a WAV');
+export function parseWavHeader(bytes: ArrayBuffer, limits: DecodeLimits = {}): WavHeader {
+  if (bytes.byteLength < 12) throw new IncompleteWavHeader('the header is not complete yet');
   const view = new DataView(bytes);
 
   if (readAscii(view, 0, 4) !== 'RIFF' || readAscii(view, 8, 4) !== 'WAVE') {
     throw new Error('the file is not a RIFF/WAVE file');
   }
-  // The RIFF size is advisory: some writers leave it wrong, so it is not trusted for reading — but
-  // a file whose declared size runs past its bytes is worth refusing rather than parsing.
-  const declared = view.getUint32(4, true) + 8;
-  if (declared > bytes.byteLength + 2) {
-    throw new Error(`the WAV declares ${declared} bytes but only ${bytes.byteLength} arrived`);
-  }
+  // The RIFF size field is deliberately not checked here. It describes the whole file, and a
+  // streamed read offers only the first block of one — so the useful check is "does the audio the
+  // header declares actually arrive", which is `decodeWav`'s job below and the scan's to make
+  // block by block.
 
   let format: DecodedAudio['format'] | undefined;
   let bytesPerSample = 0;
@@ -98,6 +116,7 @@ export function decodeWav(bytes: ArrayBuffer, limits: DecodeLimits = {}): Decode
   let dataBytes = 0;
 
   let offset = 12;
+  let sawEnd = false;
   while (offset + 8 <= bytes.byteLength) {
     const id = readAscii(view, offset, 4);
     const size = view.getUint32(offset + 4, true);
@@ -107,6 +126,10 @@ export function decodeWav(bytes: ArrayBuffer, limits: DecodeLimits = {}): Decode
     const usable = Math.min(size, available);
 
     if (id === 'fmt ') {
+      // A chunk that has not fully arrived cannot be judged yet: the next read may complete it. This
+      // matters because a streamed header probe can land in the middle of a chunk, and calling that
+      // a malformed file would break the scan on a long render rather than read more.
+      if (size > available) throw new IncompleteWavHeader('the header is not complete yet');
       const described = describeFormat(view, body, usable);
       format = described.format;
       bytesPerSample = described.bytes;
@@ -114,17 +137,30 @@ export function decodeWav(bytes: ArrayBuffer, limits: DecodeLimits = {}): Decode
       sampleRate = view.getUint32(body + 4, true);
     } else if (id === 'data') {
       dataOffset = body;
-      dataBytes = usable;
+      // The declared size is what the file claims; the caller knows how much really arrived.
+      dataBytes = size;
       // Stop at the first data chunk: a WAV has one, and later bytes are not this audio.
       if (format) break;
     }
 
     // Chunks are word-aligned: an odd size is followed by a pad byte.
-    offset = body + size + (size % 2);
+    const next = body + size + (size % 2);
+    if (next <= offset) throw new Error('the WAV has a chunk with an impossible size');
+    if (next > bytes.byteLength) {
+      sawEnd = true;
+      break;
+    }
+    offset = next;
   }
 
-  if (format === undefined) throw new Error('the WAV has no format chunk');
-  if (dataOffset < 0) throw new Error('the WAV has no data chunk');
+  if (format === undefined || dataOffset < 0) {
+    // Ran out of bytes before finding what we need: more may be coming.
+    if (sawEnd || offset + 8 > bytes.byteLength) {
+      throw new IncompleteWavHeader('the header is not complete yet');
+    }
+    throw new Error(format === undefined ? 'the WAV has no format chunk' : 'the WAV has no data chunk');
+  }
+
   const channelLimit = Math.min(limits.maxChannels ?? LIMITS.maxChannels, LIMITS.maxChannels);
   if (channels < 1 || channels > channelLimit) {
     throw new Error(`the WAV claims ${channels} channels, more than the ${channelLimit} allowed here`);
@@ -133,24 +169,29 @@ export function decodeWav(bytes: ArrayBuffer, limits: DecodeLimits = {}): Decode
     throw new Error(`the WAV claims a sample rate of ${sampleRate} Hz`);
   }
 
-  // The length bound is applied here, before the sample buffer exists: a header promising more
-  // audio than the caller will measure is refused rather than allocated and then rejected.
-  const frameLimit = Math.min(
-    limits.maxSeconds === undefined ? LIMITS.maxFrames : Math.floor(limits.maxSeconds * sampleRate),
-    LIMITS.maxFrames,
-  );
   const bytesPerFrame = bytesPerSample * channels;
-  const frames = Math.min(Math.floor(dataBytes / bytesPerFrame), frameLimit);
+  const frames = Math.floor(dataBytes / bytesPerFrame);
   if (frames <= 0) throw new Error('the WAV contains no audio frames');
-  if (Math.floor(dataBytes / bytesPerFrame) > frameLimit) {
-    const seconds = Math.floor(frameLimit / sampleRate);
-    throw new Error(`the render is longer than the ${seconds} s this scans`);
+  if (frames > LIMITS.maxFrames) {
+    throw new Error(`the WAV claims ${(frames / sampleRate / 3600).toFixed(1)} hours of audio`);
   }
 
+  return { format, bytesPerSample, channels, sampleRate, dataOffset, dataBytes, bytesPerFrame, frames };
+}
+
+/**
+ * Decodes whole frames from a block whose first byte is the first sample of `header`'s channel 0.
+ * Returns `frameCount * channels` samples, or fewer if the block ran short.
+ */
+export function decodeWavFrames(bytes: ArrayBuffer, header: WavHeader, frameCount: number): Float32Array {
+  const view = new DataView(bytes);
+  const { bytesPerSample, channels, format } = header;
+  const availableFrames = Math.floor(bytes.byteLength / header.bytesPerFrame);
+  const frames = Math.min(frameCount, availableFrames);
   const samples = new Float32Array(frames * channels);
   for (let frame = 0; frame < frames; frame += 1) {
     for (let channel = 0; channel < channels; channel += 1) {
-      const at = dataOffset + (frame * channels + channel) * bytesPerSample;
+      const at = (frame * channels + channel) * bytesPerSample;
       let value = 0;
       switch (format) {
         case 'float32':
@@ -176,6 +217,39 @@ export function decodeWav(bytes: ArrayBuffer, limits: DecodeLimits = {}): Decode
       samples[frame * channels + channel] = Number.isFinite(value) ? value : 0;
     }
   }
+  return samples;
+}
 
-  return { sampleRate, channels, frames, format, samples };
+/**
+ * Decodes a whole WAV file in one go. Throws with a readable message for anything it will not
+ * read; the caller decides what to tell the user.
+ */
+export function decodeWav(bytes: ArrayBuffer, limits: DecodeLimits = {}): DecodedAudio {
+  // Offered the whole file, a file too short even for a header is a file, not a stream: say so.
+  if (bytes.byteLength < 44) throw new Error('the file is too small to be a WAV');
+  let header: WavHeader;
+  try {
+    header = parseWavHeader(bytes, limits);
+  } catch (error) {
+    // Offered the whole file, "the header is not complete" means the file itself is: a chunk size
+    // that lies about how much follows, or a download that stopped mid-header.
+    if (error instanceof IncompleteWavHeader) {
+      throw new Error('the WAV is truncated or has a chunk size that runs past the file');
+    }
+    throw error;
+  }
+  if (bytes.byteLength < header.dataOffset + header.dataBytes) {
+    throw new Error(
+      `the WAV declares ${header.dataBytes} bytes of audio but only ${Math.max(0, bytes.byteLength - header.dataOffset)} arrived`,
+    );
+  }
+  const samples = decodeWavFrames(
+    bytes.slice(header.dataOffset, header.dataOffset + header.frames * header.bytesPerFrame),
+    header,
+    header.frames,
+  );
+  if (samples.length !== header.frames * header.channels) {
+    throw new Error('the WAV ended before its audio did');
+  }
+  return { sampleRate: header.sampleRate, channels: header.channels, frames: header.frames, format: header.format, samples };
 }

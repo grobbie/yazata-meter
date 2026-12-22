@@ -5,7 +5,7 @@
 // including the hostile cases, because a hand-written parser is exactly where a read past the end
 // of a buffer would live.
 import { describe, expect, it } from 'vitest';
-import { decodeWav } from '../src/wav';
+import { decodeWav, decodeWavFrames, IncompleteWavHeader, parseWavHeader } from '../src/wav';
 // The byte-level builder lives with the other fixtures, shared with the scan's own tests.
 import { buildWav } from './wav-fixtures';
 
@@ -58,13 +58,15 @@ describe('the WAV reader', () => {
 
   it('refuses a chunk size that lies about its length', () => {
     const bytes = buildWav({ samples: [0.5, 0.5, 0.5, 0.5], channels: 2 });
-    // Claim the data chunk is enormous: the reader must clamp to the bytes present.
+    // Claim the data chunk is enormous, far past the file's own end.
     const view = new DataView(bytes);
     const dataOffset = 12 + 8 + 16;
     view.setUint32(dataOffset + 4, 0xfffffff0, true);
-    const audio = decodeWav(bytes);
-    expect(audio.frames).toBe(2);
-    expect(audio.samples.length).toBe(4);
+    // Refused rather than clamped, and this changed deliberately. Clamping used to decode the part
+    // of the render that did arrive, which for a *meter* means reporting a number from a render that
+    // was never finished — a true peak lower than the truth, with nothing to say it was partial. A
+    // truncated render is a failed measurement, so it says so.
+    expect(() => decodeWav(bytes)).toThrow(/declares|truncated|runs past/);
   });
 
   it('refuses absurd channel counts and rates', () => {
@@ -127,13 +129,30 @@ describe('the WAV reader', () => {
     expect(decodeWav(wide).channels).toBe(12);
   });
 
-  it('refuses a render longer than the caller will measure', () => {
-    // The bound is what keeps a huge render from being downloaded, decoded and measured on the
-    // panel's thread with no way out.
-    const wav = buildWav({ samples: new Array(48_000 * 2 * 2).fill(0.1), channels: 2, sampleRate: 48_000 });
-    expect(() => decodeWav(wav, { maxSeconds: 1 })).toThrow(/longer than the 1 s/);
-    expect(decodeWav(wav, { maxSeconds: 2 }).frames).toBe(48_000 * 2);
-    // Without a limit the reader's own bound applies, which is far longer.
-    expect(decodeWav(wav).frames).toBe(48_000 * 2);
+  it('finds the header without needing the audio, so a stream can start', () => {
+    // The scanner reads a probe and asks for more if the header is not in it yet — the signal for
+    // that is a distinct error, not a malformed file.
+    const wav = buildWav({ samples: new Array(2048).fill(0.1), channels: 2, extensible: true });
+    const header = parseWavHeader(wav, { maxChannels: 8 });
+    expect(header.channels).toBe(2);
+    expect(header.bytesPerFrame).toBe(8);
+    expect(header.frames).toBe(1024);
+    expect(header.dataOffset).toBeGreaterThan(0);
+    // Only the first dozen bytes: not enough to know anything yet.
+    expect(() => parseWavHeader(wav.slice(0, 12))).toThrow(IncompleteWavHeader);
+    // Enough for the signature but not the chunk walk: still incomplete, not invalid.
+    expect(() => parseWavHeader(wav.slice(0, 30))).toThrow(IncompleteWavHeader);
+  });
+
+  it('decodes a block of frames from a block that starts at those frames', () => {
+    const samples = [0.5, -0.5, 0.25, -0.25, 0.125, -0.125, 0, 0];
+    const wav = buildWav({ samples, channels: 2 });
+    const header = parseWavHeader(wav);
+    const all = decodeWavFrames(wav.slice(header.dataOffset), header, 4);
+    expect(Array.from(all)).toEqual(samples);
+    // A block asked to decode more frames than it holds returns what it has, not garbage.
+    expect(decodeWavFrames(wav.slice(header.dataOffset), header, 99).length).toBe(8);
+    // And a block that holds fewer whole frames than asked yields only whole frames.
+    expect(decodeWavFrames(wav.slice(header.dataOffset, header.dataOffset + 11), header, 4).length).toBe(2 * 2 - 2);
   });
 });

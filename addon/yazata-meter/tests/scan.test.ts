@@ -12,7 +12,8 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadCore, type MeterCore } from '../src/core/core';
 import { MeterModel } from '../src/logic';
-import { primaryScanPath, scanMasterTruePeak, SCAN_FILE_NAME, type ScanProgress } from '../src/truepeak';
+import { primaryScanPath, scanMasterTruePeak, SCAN_FILE_NAME, type RangeReader, type ScanProgress } from '../src/truepeak';
+import { decodeWav } from '../src/wav';
 import { buildWav, quarterRateSampleDbfs, quarterRateSine, type WavOptions } from './wav-fixtures';
 
 const wasmBytes = readFileSync(new URL('../yazata_meter_core.wasm', import.meta.url));
@@ -48,6 +49,7 @@ function harness(options: {
   bounceThrowsFor?: (path: string) => boolean;
 } = {}) {
   const bounces: BounceCall[] = [];
+  const requests: { offset: number; length: number }[] = [];
   const served: string[] = [];
   const removed: string[] = [];
   // The default fixture is the shape the engine writes: WAVE_FORMAT_EXTENSIBLE, 32-bit float, with
@@ -89,7 +91,18 @@ function harness(options: {
     },
   } as unknown as Luna.Client;
 
-  return { session, luna, bounces, served, removed, audio };
+  return { session, luna, bounces, served, removed, audio, requests, readRange: rangedReaderFor(audio, requests) };
+}
+
+/**
+ * A reader that serves a byte range of a buffer, the way the engine's handler does: a window from
+ * the middle, a short window at the end, nothing past the end. Records what was asked for.
+ */
+function rangedReaderFor(bytes: ArrayBuffer, log?: { offset: number; length: number }[]): RangeReader {
+  return async (_url: string, offset: number, length: number) => {
+    log?.push({ offset, length });
+    return bytes.slice(offset, Math.min(offset + length, bytes.byteLength));
+  };
 }
 
 const scan = async (
@@ -103,7 +116,7 @@ const scan = async (
     luna: fake.luna,
     core,
     addOnId: ADD_ON_ID,
-    readBytes: async () => fake.audio,
+    readRange: fake.readRange,
     onProgress: (p) => progress.push(p),
     ...scanOptions,
   });
@@ -224,7 +237,7 @@ describe('the true-peak scan', () => {
       luna: fake.luna,
       core,
       addOnId: ADD_ON_ID,
-      readBytes: async () => fake.audio,
+      readRange: fake.readRange,
     });
     expect(fake.bounces).toHaveLength(2);
     expect(fake.served[0]?.startsWith('/tmp/')).toBe(true);
@@ -239,7 +252,7 @@ describe('the true-peak scan', () => {
       luna: fake.luna,
       core,
       addOnId: ADD_ON_ID,
-      readBytes: async () => fake.audio,
+      readRange: fake.readRange,
     });
     expect(result.path).toBe(`${PACKAGE_PATH}/${SCAN_FILE_NAME}`);
   });
@@ -252,7 +265,7 @@ describe('the true-peak scan', () => {
         luna: fake.luna,
         core,
         addOnId: ADD_ON_ID,
-        readBytes: async () => fake.audio,
+        readRange: fake.readRange,
       }),
     ).rejects.toThrow(/could not be rendered/);
   });
@@ -264,7 +277,7 @@ describe('the true-peak scan', () => {
       luna: ok.luna,
       core,
       addOnId: ADD_ON_ID,
-      readBytes: async () => ok.audio,
+      readRange: ok.readRange,
     });
     expect(ok.removed).toEqual([primaryScanPath(SESSION_UID)]);
 
@@ -275,7 +288,7 @@ describe('the true-peak scan', () => {
         luna: aborted.luna,
         core,
         addOnId: ADD_ON_ID,
-        readBytes: async () => aborted.audio,
+        readRange: aborted.readRange,
       }),
     ).rejects.toThrow();
     expect(aborted.removed.length).toBeGreaterThan(0);
@@ -337,3 +350,138 @@ function needlesDiffer(a: MeterModel, b: MeterModel): boolean {
   const other = b.update(level, level, [0, 0], atMs).channels[0]?.needleDeg;
   return one !== undefined && other !== undefined && one !== other;
 }
+
+/**
+ * A render that exists only as a rule rather than as bytes: its header declares the whole length,
+ * and any range of its audio is generated on demand from that range's own frame numbers. It is how
+ * a thirty-minute render is measured in a test without a thirty-minute buffer — which is the same
+ * reason the scan streams.
+ */
+function proceduralRender(options: {
+  frames: number;
+  channels?: number;
+  sampleRate?: number;
+  truePeakDbtp?: number;
+}): { readRange: RangeReader; requests: { offset: number; length: number }[] } {
+  const { frames, channels = 2, sampleRate = 44_100, truePeakDbtp = TRUE_PEAK_DBTP } = options;
+  const bytesPerFrame = 4 * channels;
+  // A header built by the real builder, with its declared audio length rewritten to the full render.
+  const header = new Uint8Array(buildWav({ samples: [], channels, sampleRate, extensible: true }));
+  const view = new DataView(header.buffer);
+  let dataAt = -1;
+  for (let at = 12; at + 8 <= header.byteLength; at += 1) {
+    if (String.fromCharCode(header[at], header[at + 1], header[at + 2], header[at + 3]) === 'data') {
+      dataAt = at;
+      break;
+    }
+  }
+  if (dataAt < 0) throw new Error('the fixture has no data chunk');
+  view.setUint32(dataAt + 4, frames * bytesPerFrame, true);
+  const audioStart = dataAt + 8;
+  const amplitude = 10 ** (truePeakDbtp / 20);
+  const requests: { offset: number; length: number }[] = [];
+
+  const readRange: RangeReader = async (_url, offset, length) => {
+    requests.push({ offset, length });
+    if (offset < audioStart) {
+      // The header probe: hand back the whole header buffer.
+      return header.buffer.slice(0, header.byteLength) as ArrayBuffer;
+    }
+    const firstFrame = Math.floor((offset - audioStart) / bytesPerFrame);
+    const frameCount = Math.floor(length / bytesPerFrame);
+    const out = new Float32Array(frameCount * channels);
+    for (let index = 0; index < frameCount; index += 1) {
+      // The same fs/4 sine the other fixtures use, phased off the global frame number.
+      const value = amplitude * Math.cos((Math.PI / 2) * (firstFrame + index) + Math.PI / 4);
+      for (let channel = 0; channel < channels; channel += 1) out[index * channels + channel] = value;
+    }
+    return out.buffer as ArrayBuffer;
+  };
+
+  return { readRange, requests };
+}
+
+describe('the scan reads the render in blocks', () => {
+  it('asks for windows of the render rather than all of it at once', async () => {
+    const frames = 8192 * 3 + 500;
+    const { result, fake } = await scan({
+      audio: { ...quarterRateSine({ frames, channels: 2, truePeakDbtp: TRUE_PEAK_DBTP }), extensible: true },
+    });
+    expect(result.frames).toBe(frames);
+    // One probe for the header, then one read per block: several requests, ascending, none of them
+    // the whole file — which is what keeps memory flat as a render grows.
+    expect(fake.requests.length).toBeGreaterThan(2);
+    const offsets = fake.requests.map((request) => request.offset);
+    expect(offsets[0]).toBe(0);
+    expect([...offsets].sort((a, b) => a - b)).toEqual(offsets);
+    const blockBytes = 8192 * 2 * 4;
+    for (const request of fake.requests) expect(request.length).toBeLessThanOrEqual(blockBytes);
+    expect(fake.requests.reduce((sum, request) => Math.max(sum, request.length), 0)).toBeLessThanOrEqual(blockBytes);
+  });
+
+  it('measures a render spanning many blocks exactly as it measures it whole', async () => {
+    const frames = 8192 * 5 + 1234;
+    const fixture = { ...quarterRateSine({ frames, channels: 2, truePeakDbtp: TRUE_PEAK_DBTP }), extensible: true };
+    const streamed = (await scan({ audio: fixture })).result;
+
+    // The same render, decoded and measured in one piece, the way it was before it streamed.
+    const whole = decodeWav(buildWav(fixture));
+    const meter = core.createTruePeakMeter(whole.channels, whole.sampleRate);
+    meter.add(whole.samples, whole.frames);
+    const wholeDbtp = meter.dbtp();
+    const wholeSample = meter.samplePeakDbfs();
+    meter.dispose();
+
+    expect(streamed.frames).toBe(whole.frames);
+    expect(streamed.dbtp).toBe(wholeDbtp);
+    expect(streamed.sampleDbfs).toBe(wholeSample);
+  });
+
+  it('measures a thirty-minute render, which the limit this replaces refused', async () => {
+    // The bound it replaces refused anything over ten minutes, because the whole render was held and
+    // measured at once. Thirty minutes at 8 kHz is 14.4 M frames — 115 MB of audio, past the old
+    // limit and cheap enough to measure here — and at any moment only one block exists.
+    const frames = 8_000 * 60 * 30;
+    const fake = proceduralRender({ frames, sampleRate: 8_000 });
+    const { result } = await scan({}, { readRange: fake.readRange } as never);
+    expect(result.frames).toBe(frames);
+    expect(result.seconds).toBeCloseTo(1800, 3);
+    expect(result.dbtp).toBeCloseTo(TRUE_PEAK_DBTP, 1);
+    expect(Math.max(...fake.requests.map((request) => request.length))).toBeLessThanOrEqual(8192 * 2 * 4);
+    // And it really did read it in pieces rather than in one request.
+    expect(fake.requests.length).toBeGreaterThan(1000);
+  });
+
+  it('reports a render that ends before its header says it does', async () => {
+    const fixture = { ...quarterRateSine({ frames: 8192 * 3, channels: 2, truePeakDbtp: TRUE_PEAK_DBTP }), extensible: true };
+    const whole = buildWav(fixture);
+    // Serve the header and the first block, then nothing: a download that stopped.
+    const shortReader: RangeReader = async (_url, offset, length) =>
+      offset === 0 ? whole.slice(0, 64 * 1024) : new ArrayBuffer(0);
+    await expect(scan({}, { readRange: shortReader } as never)).rejects.toThrow(/frames its header declares/);
+  });
+
+  it('reports progress as it goes, without a callback per block', async () => {
+    const frames = 44_100 * 60;
+    const fake = proceduralRender({ frames, sampleRate: 44_100 });
+    const harnessed = harness();
+    const progress: ScanProgress[] = [];
+    await scanMasterTruePeak({
+      session: harnessed.session,
+      luna: harnessed.luna,
+      core,
+      addOnId: ADD_ON_ID,
+      readRange: fake.readRange,
+      onProgress: (p) => progress.push(p),
+    });
+    const measuring = progress.filter((p) => p.stage === 'measuring');
+    const fractions = measuring.map((p) => p.fraction ?? 0);
+    expect(fractions.length).toBeGreaterThan(10);
+    expect(fractions.length).toBeLessThanOrEqual(105);
+    expect([...fractions].sort((a, b) => a - b)).toEqual(fractions);
+    // Reported on whole percentages, so the last one speaks for the end of the render even though
+    // the final block stops a little short of the hundredth mark.
+    expect(measuring.at(-1)?.detail).toBe('100%');
+    expect(fractions.at(-1)).toBeGreaterThan(0.99);
+  });
+});

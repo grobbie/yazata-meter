@@ -38,12 +38,22 @@ Two rules the marketplace enforces, both of which the workflow assumes:
    failing it. Everything else is merged automatically via a pull request adding
    `add_ons/<owner>.<repo>.json` (tag plus the SHA-256 of each `.lunaaddon`).
 
-Check it locally first, with UA's own tooling:
+Check it locally first, with UA's own tooling — the same script the marketplace runs:
 
 ```sh
 git clone https://github.com/uaudio-labs/marketplace-tools
-python3 marketplace-tools/scripts/check_add_on.py https://github.com/grobbie/yazata-meter
+python3 marketplace-tools/scripts/check_add_on.py <repo-url> [--contact <e-mail>]
 ```
+
+Against `v1.0.0` this reported:
+
+    ✅ **grobbie/yazata-meter** (v1.0.0) passed the marketplace checks.
+    `yazata-meter.lunaaddon` (SHA-256 9df0ed21...):
+    | Name           | ID                        | Version | Manufacturer |
+    | Yazata's Meter | `com.grobbie.yazatameter` | 1.0.0   | Yazata       |
+
+That is the pass that lets a submission merge without a maintainer reading it. Re-run it after any
+change to the manifest, the icon, or anything inside the `.lunaaddon`.
 
 ## Checking before submitting
 

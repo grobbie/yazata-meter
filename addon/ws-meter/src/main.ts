@@ -1,110 +1,277 @@
-// WS Meter: DOM wiring. Connects to LUNA, follows the focused
-// session, and renders what logic.ts computes. Every listener returned by onChange is kept
-// so it can be released when the session changes.
+// WS Meter: DOM wiring and the live meter.
 //
 // npm run build bundles this file and everything it imports into dist/main.js, one classic
 // script (an IIFE) that index.html loads after vendor/luna.global.js.
+//
+// Render rules, from docs/DRAWING.md, are what this file is mostly about:
+//   * the needle moves by CSS transform, the ladder touches only the LEDs that changed, and the
+//     readout is written only when its text changes — nothing here changes layout;
+//   * a meter is subscribed only while a session is bound, and the subscription is released
+//     before another is taken, so a session switch cannot leave pushes coming for a stale meter.
 
-import { locationText, rows } from './logic';
+import { loadCore } from './core/core';
+import {
+  ADD_ON_ID,
+  attachMasterMeter,
+  describeCore,
+  loadCalibration,
+  MeterModel,
+  saveCalibration,
+  type MeterReading,
+} from './logic';
+import { scanMasterTruePeak } from './truepeak';
+import { createVuFace, type VuFace } from './ui/face';
+import { createLedLadder, createSevenSegDisplay } from './ui/ladder';
+
+/** The readout is a 10 Hz display: faster is unreadable and costs repaints (docs/DRAWING.md). */
+const READOUT_MIN_INTERVAL_MS = 100;
 
 function $(id: string): HTMLElement {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`index.html has no #${id}`);
-  return el;
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`index.html has no #${id}`);
+  return element;
 }
 
-let luna: Luna.Client;
-let session: Luna.Session | undefined;
-let releases: Luna.Unsubscribe[] = [];
-const keep = (u: Luna.Unsubscribe): void => void releases.push(u);
-const release = (): void => {
-  for (const u of releases) u();
-  releases = [];
-};
+async function main(): Promise<void> {
+  const load = await loadCore();
+  const corePill = $('core-source');
+  corePill.textContent = `core: ${load.source === 'wasm' ? 'rust/wasm' : 'typescript'}`;
+  corePill.classList.toggle('warn', load.source !== 'wasm');
+  corePill.setAttribute('title', describeCore(load));
 
-function renderTracks(): void {
-  if (!session) return;
-  const root = $('tracks');
-  root.innerHTML = '';
-  for (const row of rows(session)) {
-    const el = document.createElement('div');
-    el.className = 'track';
-    el.innerHTML = `<span class="name"></span><span class="gain"></span><button class="mute">M</button><button class="solo">S</button>`;
-    el.querySelector('.name')!.textContent = row.name;
-    el.querySelector('.gain')!.textContent = row.gain;
-    const mute = el.querySelector<HTMLButtonElement>('.mute')!;
-    const solo = el.querySelector<HTMLButtonElement>('.solo')!;
-    mute.classList.toggle('on', row.muted);
-    solo.classList.toggle('on', row.soloed);
-    const track = session.tracks.byId(row.id);
-    // Every control the user edits is touched so LUNA records one undo step and one
-    // automation pass. A click is one write, which the SDK brackets (touch, write, release).
-    // A fader is Luna.bindRange(input, control) and a knob Luna.bindDrag(element, control):
-    // touch on press, writes while dragging, release on pointer up. Pass { bindings } from a
-    // Luna.Bindings and re-render through bindings.whenIdle(render), so no drag is cut off.
-    mute.onclick = () => void track?.mute.toggle();
-    solo.onclick = () => void track?.solo.toggle();
-    root.appendChild(el);
-  }
-}
+  const faces: VuFace[] = [createVuFace('L', load.core), createVuFace('R', load.core)];
+  $('face-left').appendChild(faces[0]!.element);
+  $('face-right').appendChild(faces[1]!.element);
 
-async function bindSession(): Promise<void> {
-  release();
-  session = luna.sessions.current();
-  if (!session) {
-    $('status').textContent = 'no session open';
-    $('tracks').innerHTML = '';
-    return;
-  }
-  await session.ready();
-  $('status').textContent = session.name.value ?? session.uid;
+  const ladder = createLedLadder();
+  $('ladder').appendChild(ladder.element);
+  const display = createSevenSegDisplay();
+  $('readout').appendChild(display.element);
 
-  const t = session.transport;
-  const paintTransport = (): void => {
-    $('location').textContent = locationText(t);
-    $('play').classList.toggle('on', t.playing.value === true);
+  const model = new MeterModel(load.core, load.core.defaultCalibrationDbfs);
+
+  // The calibration is this Add-On's own setting, not an engine control: it is not touched for
+  // undo and not written to the session. It just has to survive the next launch.
+  const calibrationInput = $('calibration') as HTMLInputElement;
+  const calibrationOutput = $('calibration-value');
+  const showCalibration = (dbfs: number): void => {
+    calibrationInput.value = String(dbfs);
+    calibrationOutput.textContent = `${dbfs} dBFS`;
   };
-  paintTransport();
-  keep(t.location.onChange(paintTransport));
-  keep(t.playing.onChange(paintTransport));
-  $('play').onclick = () => void t.play();
-  $('stop').onclick = () => void t.stop();
+  calibrationInput.min = String(load.core.minCalibrationDbfs);
+  calibrationInput.max = String(load.core.maxCalibrationDbfs);
 
-  // Load each strip's controls once, then re-render on any change.
-  await Promise.all(session.visibleTracks.map((track) => track.loadStrip()));
-  renderTracks();
-  keep(session.tracks.onChange(renderTracks));
-  for (const track of session.visibleTracks) {
-    keep(track.name.onChange(renderTracks));
-    keep(track.gain.display.onChange(renderTracks));
-    keep(track.mute.real.onChange(renderTracks));
-    keep(track.solo.real.onChange(renderTracks));
-  }
-}
+  // The first render must not be swallowed by the throttle: an idle panel would show its
+  // unlit-segment ghost instead of an empty display.
+  let lastReadoutAt = Number.NEGATIVE_INFINITY;
+  const render = (reading: MeterReading): void => {
+    const channels = reading.channels;
+    for (let index = 0; index < faces.length; index += 1) {
+      // A mono master drives both movements, the way a mono tape feeds both meters.
+      const channel = channels[Math.min(index, Math.max(0, channels.length - 1))];
+      faces[index]?.setNeedle(channel?.needleDeg ?? -45);
+      faces[index]?.setClip(reading.clipped);
+    }
+    // In TP mode the ladder shows the measured true peak instead of the live level: there is one
+    // number from a render, not a stream of them.
+    ladder.setLevel(model.displayMode === 'truepeak' && model.hasTruePeak ? model.truePeakDbfs : reading.peakDbfs);
 
-async function connect(): Promise<void> {
+    const now = performance.now();
+    if (now - lastReadoutAt >= READOUT_MIN_INTERVAL_MS) {
+      lastReadoutAt = now;
+      display.setValue(model.displayDbfs);
+    }
+  };
+
+  // Which of the two meters the readout is showing, and whether TP has been measured at all.
+  const modePeak = $('mode-peak');
+  const modeTruePeak = $('mode-truepeak');
+  const modeHint = $('mode-hint');
+  const paintMode = (): void => {
+    const mode = model.displayMode;
+    modePeak.classList.toggle('active', mode === 'peak');
+    modeTruePeak.classList.toggle('active', mode === 'truepeak');
+    modePeak.setAttribute('aria-pressed', String(mode === 'peak'));
+    modeTruePeak.setAttribute('aria-pressed', String(mode === 'truepeak'));
+    if (mode === 'truepeak' && model.hasTruePeak) {
+      modeHint.textContent = 'measured, held';
+    } else if (mode === 'truepeak') {
+      modeHint.textContent = 'not measured yet';
+    } else {
+      modeHint.textContent = 'live, held';
+    }
+  };
+  const showMode = (mode: 'peak' | 'truepeak'): void => {
+    model.setMode(mode);
+    paintMode();
+    display.setValue(model.displayDbfs);
+    render(model.idle());
+  };
+
+  // The movement is driven by a frame loop as well as by pushes, because LUNA sends nothing at all
+  // in silence: without this the needle would freeze at its last reading instead of falling. The
+  // loop stops itself once every needle is at rest, so an idle panel asks for no frames at all.
+  let frameHandle: number | undefined;
+  const frame = (now: number): void => {
+    const reading = model.tick(now);
+    if (reading) render(reading);
+    frameHandle = model.isPushing || !model.atRest ? requestAnimationFrame(frame) : undefined;
+  };
+  const ensureFrames = (): void => {
+    if (frameHandle === undefined) frameHandle = requestAnimationFrame(frame);
+  };
+
+  $('reset').addEventListener('click', () => {
+    model.reset();
+    display.setValue(Number.NEGATIVE_INFINITY);
+    ladder.setLevel(Number.NEGATIVE_INFINITY);
+    for (const face of faces) face.setClip(false);
+    paintMode();
+    $('status').textContent = 'hold reset';
+  });
+
+  modePeak.addEventListener('click', () => showMode('peak'));
+  modeTruePeak.addEventListener('click', () => showMode('truepeak'));
+  paintMode();
+
+  // The true-peak scan. It renders the main bus, which takes as long as the render takes, so the
+  // button is disabled while one is running and the status line carries the progress.
+  const scanButton = $('scan') as HTMLButtonElement;
+  const status = $('status');
+  let scanning = false;
+  let boundSession: Luna.Session | undefined;
+  scanButton.addEventListener('click', () => {
+    if (scanning || !boundSession) return;
+    scanning = true;
+    scanButton.disabled = true;
+    const target = boundSession;
+    void (async () => {
+      try {
+        const scan = await scanMasterTruePeak({
+          session: target,
+          luna,
+          core: load.core,
+          addOnId: ADD_ON_ID,
+          onProgress: (progress) => {
+            status.textContent =
+              progress.stage === 'measuring'
+                ? `measuring true peak ${progress.detail}`
+                : `${progress.stage}: ${progress.detail}`;
+          },
+        });
+        model.setTruePeak(scan.dbtp);
+        paintMode();
+        display.setValue(model.displayDbfs);
+        render(model.idle());
+        const oversampled = scan.oversampled ? '' : ' (no oversampling needed at this rate)';
+        status.textContent =
+          `true peak ${scan.dbtp.toFixed(2)} dBTP over ${Math.round(scan.seconds)} s of ` +
+          `${scan.channels}ch ${Math.round(scan.sampleRate / 1000)} kHz${oversampled}`;
+      } catch (error) {
+        // The message is the engine's or the reader's own; showing it beats a failed button.
+        status.textContent = `scan failed: ${error instanceof Error ? error.message : String(error)}`;
+      } finally {
+        scanning = false;
+        scanButton.disabled = false;
+      }
+    })();
+  });
+
+  let releases: Array<() => void> = [];
+  const release = (): void => {
+    for (const stop of releases) stop();
+    releases = [];
+  };
+
+  let session: Luna.Session | undefined;
+  const bindSession = async (): Promise<() => void> => {
+    const current = luna.sessions.current();
+    session = current;
+    boundSession = current;
+    if (!current) {
+      $('session').textContent = 'no session';
+      $('status').textContent = 'open a session in LUNA';
+      scanButton.disabled = true;
+      scanButton.title = 'open a session to scan the main bus';
+      render(model.idle());
+      return () => undefined;
+    }
+    scanButton.disabled = false;
+    scanButton.title = 'render the main bus and measure its true peak';
+    await current.ready();
+    $('session').textContent = current.name.value ?? current.uid;
+
+    const stops: Array<() => void> = [];
+    try {
+      stops.push(
+        await attachMasterMeter(current, model, (reading) => {
+          render(reading);
+          ensureFrames();
+        }),
+      );
+      $('status').textContent = 'metering the Main Output';
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      $('status').textContent = `master bus unavailable: ${message}`;
+      render(model.idle());
+      return () => undefined;
+    }
+
+    // The backlight follows the transport, the way a tape machine's meters light when it runs.
+    const transport = current.transport;
+    const paintPlaying = (): void => {
+      for (const face of faces) face.setPlaying(transport.playing.value === true);
+    };
+    paintPlaying();
+    stops.push(transport.playing.onChange(paintPlaying));
+
+    return () => {
+      for (const stop of stops) stop();
+    };
+  };
+
+  let luna: Luna.Client;
   for (;;) {
     try {
       // Inside LUNA the page URL carries ?port=; in a browser this falls back to LUNA on
       // localhost.
       luna = await Luna.connect();
       break;
-    } catch (e) {
-      $('status').textContent = e instanceof Luna.NotRunning ? 'waiting for LUNA...' : String((e as Error).message ?? e);
-      await new Promise((r) => setTimeout(r, 1500));
+    } catch (error) {
+      $('session').textContent = error instanceof Luna.NotRunning ? 'waiting for LUNA' : 'connection error';
+      $('status').textContent = error instanceof Error ? error.message : String(error);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
     }
   }
-  // LUNA's standard undo, redo, play and record keys, for any key this page does not handle.
-  // To take a key over, handle it here and call preventDefault(); to change one, pass
-  // { bindings }. They act on the focused session, so there is nothing to rebind.
+
+  // The calibration the user last chose, clamped on the way out of storage.
+  showCalibration(await loadCalibration(luna, load.core));
+  model.setCalibration(Number(calibrationInput.value));
+  calibrationInput.addEventListener('input', () => {
+    const chosen = model.setCalibration(Number(calibrationInput.value));
+    showCalibration(chosen);
+    void saveCalibration(luna, chosen);
+    $('status').textContent = `0 VU = ${chosen} dBFS`;
+  });
+
+  // LUNA's standard undo, redo, play and record keys for any key this page does not handle.
   Luna.bindShortcuts(luna);
   await luna.sessions.ready();
-  luna.sessions.focused.onChange(() => void bindSession());
-  luna.sessions.onChange(() => void bindSession());
+
+  const rebind = async (): Promise<void> => {
+    release();
+    releases.push(await bindSession());
+  };
+  luna.sessions.focused.onChange(() => void rebind());
+  luna.sessions.onChange(() => void rebind());
   luna.status.onChange(() => {
     if (luna.status.value === 'disconnected') $('status').textContent = 'reconnecting...';
   });
-  await bindSession();
+  await rebind();
+
+  // A closed window stops the page; this covers the other ways a page goes away.
+  window.addEventListener('pagehide', release);
+  window.addEventListener('beforeunload', release);
 }
 
-void connect();
+void main();

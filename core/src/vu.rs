@@ -39,7 +39,8 @@ pub const RED_BAND_TO: f32 = 3.0;
 pub struct VuBallistics {
     state: [f32; MAX_CHANNELS],
     channels: usize,
-    alpha: f32,
+    /// The nominal push interval, used when a caller passes a non-finite one.
+    nominal_ms: f32,
 }
 
 impl VuBallistics {
@@ -48,29 +49,37 @@ impl VuBallistics {
     /// interval cannot produce an out-of-range coefficient.
     pub fn new(channels: usize, update_ms: f32) -> Self {
         let channels = channels.clamp(1, MAX_CHANNELS);
-        let dt = if update_ms.is_finite() {
+        let nominal_ms = if update_ms.is_finite() {
             update_ms.clamp(1.0, 250.0)
         } else {
             33.333
         };
-        let alpha = 1.0 - (-dt / TAU_MS).exp();
-        Self { state: [0.0; MAX_CHANNELS], channels, alpha }
+        Self { state: [0.0; MAX_CHANNELS], channels, nominal_ms }
     }
 
     pub fn channels(&self) -> usize {
         self.channels
     }
 
-    /// Feed one channel's linear level and return the smoothed linear level.
+    /// Feed one channel's linear level over `dt_ms` and return the smoothed linear level.
     ///
-    /// Out-of-range channels are ignored (returning the current reading) instead of panicking.
-    pub fn step(&mut self, channel: usize, linear: f32) -> f32 {
+    /// The step is exponential in `dt`, so chained short steps and one long step land in exactly
+    /// the same place: nine steps of 33.3 ms reach what one step of 300 ms reaches. That matters
+    /// because the engine's pushes are irregular — about 30 Hz while playing, and *nothing at all*
+    /// during silence — so a movement that only advanced per push would both lag and, in silence,
+    /// freeze at its last reading instead of falling back to rest.
+    ///
+    /// Out-of-range channels are ignored (returning zero) instead of panicking, and a `dt_ms` of
+    /// zero freezes the movement.
+    pub fn step(&mut self, channel: usize, linear: f32, dt_ms: f32) -> f32 {
         if channel >= self.channels {
             return 0.0;
         }
-        let x = if linear.is_finite() { linear.abs() } else { 0.0 };
+        let target = if linear.is_finite() { linear.abs() } else { 0.0 };
+        let dt = if dt_ms.is_finite() { dt_ms.clamp(0.0, 500.0) } else { self.nominal_ms };
         let current = self.state[channel];
-        let next = current + self.alpha * (x - current);
+        let alpha = 1.0 - (-dt / TAU_MS).exp();
+        let next = current + alpha * (target - current);
         self.state[channel] = next;
         next
     }
@@ -133,15 +142,44 @@ mod tests {
         let mut vu = VuBallistics::new(2, 1000.0 / 30.0);
         let mut reading = 0.0;
         for _ in 0..9 {
-            reading = vu.step(0, 1.0);
+            reading = vu.step(0, 1.0, 1000.0 / 30.0);
         }
         assert!(close(reading, 0.99, 0.01), "9 steps gave {reading}, expected ~0.99");
     }
 
     #[test]
+    fn one_long_step_equals_many_short_ones() {
+        // The engine's pushes are irregular, so the movement has to be right for any spacing.
+        let mut chained = VuBallistics::new(1, 33.333);
+        for _ in 0..30 {
+            chained.step(0, 1.0, 10.0);
+        }
+        let mut single = VuBallistics::new(1, 33.333);
+        single.step(0, 1.0, 300.0);
+        assert!(
+            close(chained.level(0), single.level(0), 1e-4),
+            "300 ms in 10 ms steps gave {}, in one step {}",
+            chained.level(0),
+            single.level(0)
+        );
+    }
+
+    #[test]
+    fn no_time_means_no_movement() {
+        let mut vu = VuBallistics::new(1, 33.333);
+        vu.step(0, 1.0, 100.0);
+        let held = vu.level(0);
+        assert_eq!(vu.step(0, 0.0, 0.0), held);
+        // And silence with real time does move it, which is what stops the needle freezing when
+        // LUNA stops sending pushes.
+        let fallen = vu.step(0, 0.0, 300.0);
+        assert!(fallen < held * 0.02, "300 ms of silence gave {fallen} from {held}");
+    }
+
+    #[test]
     fn is_about_a_third_of_the_way_after_one_tau() {
         let mut vu = VuBallistics::new(1, TAU_MS);
-        let reading = vu.step(0, 1.0);
+        let reading = vu.step(0, 1.0, TAU_MS);
         assert!(close(reading, 0.632, 0.01), "one tau gave {reading}");
     }
 
@@ -149,12 +187,12 @@ mod tests {
     fn falls_as_well_as_rises() {
         let mut vu = VuBallistics::new(1, 1000.0 / 30.0);
         for _ in 0..40 {
-            vu.step(0, 1.0);
+            vu.step(0, 1.0, 1000.0 / 30.0);
         }
         let settled = vu.level(0);
         assert!(close(settled, 1.0, 0.001), "settled at {settled}");
         for _ in 0..9 {
-            vu.step(0, 0.0);
+            vu.step(0, 0.0, 1000.0 / 30.0);
         }
         assert!(close(vu.level(0), 0.01, 0.02), "after 300 ms of silence: {}", vu.level(0));
     }
@@ -162,10 +200,10 @@ mod tests {
     #[test]
     fn channels_are_independent_and_bounded() {
         let mut vu = VuBallistics::new(2, 1000.0 / 30.0);
-        vu.step(0, 1.0);
-        vu.step(1, 0.25);
+        vu.step(0, 1.0, 33.333);
+        vu.step(1, 0.25, 33.333);
         assert!(vu.level(0) > vu.level(1));
-        assert_eq!(vu.step(9, 1.0), 0.0); // out of range: ignored, no panic
+        assert_eq!(vu.step(9, 1.0, 33.333), 0.0); // out of range: ignored, no panic
         vu.reset();
         assert_eq!(vu.level(0), 0.0);
     }
@@ -174,8 +212,13 @@ mod tests {
     fn hostile_intervals_and_levels_do_not_break_it() {
         for update in [f32::NAN, 0.0, -5.0, 1.0e9] {
             let mut vu = VuBallistics::new(2, update);
-            let reading = vu.step(0, f32::NAN);
+            let reading = vu.step(0, f32::NAN, update);
             assert!(reading.is_finite(), "update_ms {update} produced {reading}");
+        }
+        let mut vu = VuBallistics::new(2, 33.333);
+        for dt in [f32::NAN, f32::INFINITY, -1.0, 1.0e9] {
+            let reading = vu.step(0, 0.5, dt);
+            assert!(reading.is_finite() && (0.0..=0.5).contains(&reading), "dt {dt} gave {reading}");
         }
         let vu = VuBallistics::new(usize::MAX, 33.0);
         assert_eq!(vu.channels(), MAX_CHANNELS);
@@ -225,7 +268,7 @@ mod tests {
         let mut reading = 0.0;
         let linear = scale::dbfs_to_linear(-18.0);
         for _ in 0..60 {
-            reading = vu.step(0, linear);
+            reading = vu.step(0, linear, 1000.0 / 30.0);
         }
         let vu_reading = vu_db(scale::linear_to_dbfs(reading), -18.0);
         assert!(close(vu_reading, 0.0, 0.05), "reference tone read {vu_reading} VU");

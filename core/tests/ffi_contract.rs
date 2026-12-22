@@ -20,7 +20,7 @@ fn stereo_sine(frames: usize, amplitude: f32, fnorm: f32, phase: f32) -> Vec<f32
 
 #[test]
 fn abi_reports_itself() {
-    assert_eq!(wsm_abi_version(), 1);
+    assert_eq!(wsm_abi_version(), 2);
     assert_eq!(wsm_max_channels(), MAX_CHANNELS as u32);
 }
 
@@ -73,7 +73,7 @@ fn handles_reject_nulls_instead_of_panicking() {
         assert_eq!(wsm_true_peak_dbtp(std::ptr::null()), f32::NEG_INFINITY);
         assert_eq!(wsm_true_peak_sample_dbfs(std::ptr::null()), f32::NEG_INFINITY);
         assert_eq!(wsm_true_peak_oversampled(std::ptr::null()), 0);
-        assert_eq!(wsm_vu_step(std::ptr::null_mut(), 0, 1.0), 0.0);
+        assert_eq!(wsm_vu_step(std::ptr::null_mut(), 0, 1.0, 33.333), 0.0);
         assert_eq!(wsm_vu_dbfs(std::ptr::null(), 0), f32::NEG_INFINITY);
         wsm_true_peak_free(std::ptr::null_mut());
         wsm_vu_free(std::ptr::null_mut());
@@ -113,12 +113,16 @@ fn vu_handle_steps_and_resets() {
     // SAFETY: live handle.
     unsafe {
         for _ in 0..9 {
-            reading = wsm_vu_step(vu, 0, 1.0);
+            reading = wsm_vu_step(vu, 0, 1.0, 1000.0 / 30.0);
         }
     }
     assert!((reading - 0.99).abs() < 0.01, "9 steps gave {reading}");
     // SAFETY: live handle.
     unsafe {
+        // Time with no signal: the needle falls, which is what happens in silence when the
+        // engine sends no pushes at all.
+        let fallen = wsm_vu_step(vu, 0, 0.0, 300.0);
+        assert!(fallen < 0.01, "300 ms of silence left {fallen}");
         wsm_vu_reset(vu);
         assert_eq!(wsm_vu_dbfs(vu, 0), ws_meter_core::scale::linear_to_dbfs(0.0));
         // An out-of-range channel is a floor reading, not a panic.
@@ -148,4 +152,28 @@ fn the_meter_scale_crosses_the_abi() {
     assert!((wsm_meter_percent_to_dbfs(0.145455) + 40.0).abs() < 0.05);
     assert_eq!(wsm_meter_percent_to_dbfs(0.0), f32::NEG_INFINITY);
     assert!((wsm_dbfs_to_meter_percent(-18.0) - 0.454545).abs() < 0.0001);
+}
+
+#[test]
+fn the_vu_scale_crosses_the_abi() {
+    let count = wsm_scale_mark_count();
+    assert_eq!(count, 11);
+    assert_eq!(wsm_scale_mark(0), -20.0);
+    assert_eq!(wsm_scale_mark(count - 1), 3.0);
+    assert!(wsm_scale_mark(count).is_nan());
+    assert_eq!(wsm_red_band_from(), 0.0);
+    assert_eq!(wsm_red_band_to(), 3.0);
+    assert!((wsm_arc_units_at_zero_vu() - 0.70).abs() < 1e-6);
+    assert!((wsm_vu_tau_ms() - 65.144_172).abs() < 1e-4);
+    assert_eq!(wsm_vu_integration_ms(), 300.0);
+    assert_eq!(wsm_default_calibration_dbfs(), -18.0);
+    assert_eq!(wsm_min_calibration_dbfs(), -22.0);
+    assert_eq!(wsm_max_calibration_dbfs(), -10.0);
+    // The marks must render in order and inside the arc for the UI to place them.
+    let mut previous = -1.0;
+    for index in 0..count {
+        let deflection = wsm_deflection(wsm_scale_mark(index));
+        assert!(deflection > previous, "mark {index} out of order");
+        previous = deflection;
+    }
 }

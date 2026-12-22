@@ -8,7 +8,7 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["@uaudio/luna-builder-sdk/global"]
+    "types": ["@uaudio/luna-builder-sdk/global", "node"]
   },
   "include": ["src", "tests"]
 }

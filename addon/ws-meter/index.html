@@ -4,31 +4,222 @@
   <meta charset="UTF-8">
   <title>WS Meter</title>
   <style>
-    :root { color-scheme: dark; --accent: #F7C449; }
-    body { margin: 0; background: #151515; color: #ddd; font: 14px -apple-system, Helvetica, sans-serif; display: flex; flex-direction: column; height: 100vh; }
-    header { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #222; border-bottom: 1px solid #333; }
-    header button { font: inherit; background: #2a2a2a; color: #ddd; border: 1px solid #444; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
-    header button.on { background: var(--accent); color: #000; }
-    #location { font: 600 22px Menlo, monospace; color: var(--accent); }
-    #status { margin-left: auto; color: #888; }
-    main { flex: 1; overflow: auto; padding: 12px 14px; }
-    .track { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid #262626; }
-    .track .name { flex: 1; }
-    .track button { font: 11px -apple-system, Helvetica; width: 28px; height: 22px; background: #2a2a2a; color: #ccc; border: 1px solid #444; border-radius: 4px; cursor: pointer; }
-    .track button.on { background: var(--accent); color: #000; }
-    .track .gain { color: #999; font-family: Menlo, monospace; min-width: 60px; text-align: right; }
+    /* WS Meter: master-bus VU and peak metering.
+       Aluminium and cream for the movement, orange LED for the peak display, dark chrome for
+       everything the instrument does not own. Only the meter moves; nothing here animates on its
+       own, because a panel that repaints at playback rate pins LUNA's web view (docs/DRAWING.md). */
+    :root {
+      color-scheme: dark;
+      --chrome: #16161a;
+      --edge: #2c2c33;
+      --text: #cfcfd4;
+      --dim: #85858e;
+      --led: #ff8a1e;
+      --led-dim: #43270c;
+      --clip: #ff3b30;
+      --vu-red: #c62828;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: radial-gradient(120% 120% at 50% 0%, #202027 0%, var(--chrome) 60%);
+      color: var(--text);
+      font: 12px/1.35 -apple-system, BlinkMacSystemFont, Helvetica, sans-serif;
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+      overflow: hidden;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 14px;
+      background: linear-gradient(#26262d, #1c1c22);
+      border-bottom: 1px solid var(--edge);
+      flex: 0 0 auto;
+    }
+    header h1 { font-size: 12px; letter-spacing: 0.18em; margin: 0; font-weight: 600; color: #e6e6ea; }
+    header .spacer { flex: 1; }
+    .pill {
+      font: 10px/1 ui-monospace, Menlo, monospace;
+      letter-spacing: 0.08em;
+      padding: 5px 9px;
+      border: 1px solid var(--edge);
+      border-radius: 999px;
+      color: var(--dim);
+      white-space: nowrap;
+    }
+    .pill.warn { color: #ffcf7a; border-color: #5a4520; }
+
+    main { flex: 1 1 auto; display: flex; gap: 14px; padding: 12px 14px; min-height: 0; }
+
+    /* The movement: a pair of meters in an aluminium housing. */
+    .movement {
+      flex: 1 1 auto;
+      display: flex;
+      gap: 10px;
+      padding: 9px;
+      border-radius: 10px;
+      background: linear-gradient(180deg, #2a2a31, #202027);
+      border: 1px solid var(--edge);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 18px rgba(0, 0, 0, 0.45);
+      min-width: 0;
+    }
+    .movement .face-holder { flex: 1 1 0; min-width: 0; display: flex; }
+    .movement svg.face { width: 100%; height: 100%; }
+
+    /* Face internals. */
+    .face .scale-arc { fill: none; stroke: #2b2b2b; stroke-width: 1.2; }
+    .face .red-band { fill: none; stroke: var(--vu-red); stroke-width: 4.5; }
+    .face .tick { stroke: #23231f; stroke-width: 1.5; }
+    .face .tick-red { stroke: var(--vu-red); stroke-width: 2; }
+    .face .numeral { fill: #23231f; font: 11px ui-monospace, Menlo, monospace; }
+    .face .numeral-red { fill: #8e1f1f; }
+    .face .needle-body { stroke: #17171a; stroke-width: 2.6; stroke-linecap: round; }
+    .face .needle-tip { stroke: var(--vu-red); stroke-width: 3.2; stroke-linecap: round; }
+    .face .hub { fill: #1c1c1f; }
+    .face .hub-inner { fill: #4a4a4f; }
+    .face .face-label { fill: #6b6353; font: 10px ui-monospace, Menlo, monospace; letter-spacing: 0.1em; }
+    .face.clip .needle-tip { stroke: var(--clip); }
+    .face.clip { filter: drop-shadow(0 0 6px rgba(255, 59, 48, 0.55)); }
+
+    /* The peak display: LED ladder and the orange readout. */
+    .peak {
+      flex: 0 0 236px;
+      display: flex;
+      gap: 12px;
+      padding: 10px;
+      border-radius: 10px;
+      background: linear-gradient(180deg, #232329, #1a1a1f);
+      border: 1px solid var(--edge);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+    .peak .ladder-holder { flex: 0 0 auto; height: 100%; }
+    .ladder { height: 100%; }
+    .ladder-label { fill: var(--dim); font: 9px ui-monospace, Menlo, monospace; }
+    .peak .display-column { flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+    .reset-zone {
+      all: unset;
+      display: block;
+      cursor: pointer;
+      border-radius: 8px;
+      padding: 8px 6px 6px;
+      background: #0d0d10;
+      border: 1px solid #000;
+      box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+      text-align: center;
+    }
+    .reset-zone:focus-visible { outline: 2px solid var(--led); outline-offset: 2px; }
+    .reset-zone svg.readout { width: 100%; height: auto; display: block; }
+    /* A segment that is off stays visible, the way an unlit LED still shows on the panel, but the
+       glow belongs only to the lit layer: otherwise an idle display glows like it reads 888. */
+    .seg { stroke-width: 6; stroke-linecap: round; }
+    .seg-dim { stroke: #241503; }
+    .seg-lit { stroke: var(--led); opacity: 0; }
+    .seg-lit.on { opacity: 1; }
+    .dot-dim { fill: #241503; }
+    .dot-lit { fill: var(--led); opacity: 0; }
+    .dot-lit.on { opacity: 1; }
+    .seg-layers.lit { filter: drop-shadow(0 0 3px rgba(255, 138, 30, 0.7)); }
+
+    .mode-row { display: flex; align-items: center; gap: 6px; }
+    .mode-led {
+      font: 10px/1 ui-monospace, Menlo, monospace;
+      letter-spacing: 0.1em;
+      padding: 4px 7px;
+      border-radius: 4px;
+      background: #0d0d10;
+      border: 1px solid #000;
+      color: var(--led-dim);
+    }
+    /* The two mode indicators are buttons: they choose which meter the readout shows. */
+    button.mode-led { cursor: pointer; }
+    button.mode-led:hover { color: #b06a2a; }
+    button.mode-led:focus-visible { outline: 2px solid var(--led); outline-offset: 2px; }
+    button.mode-led.active { color: var(--led); box-shadow: 0 0 8px rgba(255, 138, 30, 0.45); }
+    .hint { color: var(--dim); font-size: 10px; line-height: 1.3; margin: 0; }
+
+    footer {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 8px 14px;
+      background: linear-gradient(#1c1c22, #17171c);
+      border-top: 1px solid var(--edge);
+      font-size: 11px;
+      color: var(--dim);
+    }
+    .calibration { display: flex; align-items: center; gap: 8px; }
+    .calibration label { letter-spacing: 0.06em; }
+    .calibration input[type="range"] { width: 150px; accent-color: var(--led); }
+    .calibration output { font: 12px ui-monospace, Menlo, monospace; color: #e9e9ee; min-width: 76px; }
+    button.action {
+      font: 11px -apple-system, Helvetica, sans-serif;
+      letter-spacing: 0.05em;
+      background: #26262c;
+      color: var(--text);
+      border: 1px solid var(--edge);
+      border-radius: 6px;
+      padding: 6px 11px;
+      cursor: pointer;
+    }
+    button.action:disabled { color: #5b5b63; cursor: default; }
+    footer .spacer { flex: 1; }
+    #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
   </style>
 </head>
 <body>
   <header>
-    <button id="play">Play</button>
-    <button id="stop">Stop</button>
-    <div id="location">-|-|---</div>
-    <div id="status">connecting...</div>
+    <h1>WS METER</h1>
+    <span class="pill" id="core-source">core: starting</span>
+    <span class="spacer"></span>
+    <span class="pill" id="session">connecting&hellip;</span>
   </header>
-  <main id="tracks"></main>
+
+  <main>
+    <section class="movement" aria-label="VU meters">
+      <div class="face-holder" id="face-left"></div>
+      <div class="face-holder" id="face-right"></div>
+    </section>
+
+    <section class="peak" aria-label="Peak display">
+      <div class="ladder-holder" id="ladder"></div>
+      <div class="display-column">
+        <button class="reset-zone" id="reset" type="button" aria-label="Reset the held peak and clip indicator">
+          <div id="readout"></div>
+        </button>
+        <div class="mode-row">
+          <button class="mode-led" id="mode-peak" type="button" aria-pressed="true" title="show the live peak from LUNA's master meter">PK</button>
+          <button class="mode-led" id="mode-truepeak" type="button" aria-pressed="false" title="show the measured true peak of a rendered main bus">TP</button>
+          <span class="hint" id="mode-hint">live, held</span>
+        </div>
+        <p class="hint">
+          PK is live from LUNA's master meter. TP is measured on demand from an offline render of
+          the main bus (ITU-R BS.1770-4) — no Add&nbsp;On can analyse audio live, so TP is a
+          measurement, not a meter. Click the display to reset the hold.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="calibration">
+      <label for="calibration">0 VU =</label>
+      <input id="calibration" type="range" min="-22" max="-10" step="1" value="-18" />
+      <output id="calibration-value">-18 dBFS</output>
+    </div>
+    <button class="action" id="scan" type="button" disabled title="open a session to scan the main bus">SCAN TRUE PK</button>
+    <span class="spacer"></span>
+    <span id="status">starting&hellip;</span>
+  </footer>
+
   <script src="vendor/luna.global.js"></script>
-  <!-- The bundle npm run build writes from src/: one classic script, never a module script. -->
+  <!-- npm run build writes one classic script here; the page is not a module app. -->
   <script src="dist/main.js"></script>
 </body>
 </html>

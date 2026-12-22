@@ -29,7 +29,10 @@ use crate::vu::{self, VuBallistics};
 use crate::MAX_CHANNELS;
 
 /// Bumped when the ABI changes so the page can refuse a mismatched artifact.
-pub const ABI_VERSION: u32 = 1;
+///
+/// 2: `wsm_vu_step` takes an elapsed-time argument, so the movement can advance by real time
+/// rather than by push count (the engine sends nothing at all during silence).
+pub const ABI_VERSION: u32 = 2;
 
 /// Largest single transfer the page may allocate: 64 MiB, about 8.4 million stereo frames at
 /// 48 kHz. The page streams renders in blocks instead of allocating the whole file.
@@ -186,18 +189,18 @@ pub extern "C" fn wsm_vu_new(channels: u32, update_ms: f32) -> *mut VuBallistics
     Box::into_raw(Box::new(VuBallistics::new(channels as usize, update_ms)))
 }
 
-/// Advance one channel and return the smoothed linear level.
+/// Advance one channel by `dt_ms` of real time and return the smoothed linear level.
 ///
 /// # Safety
 ///
 /// `vu` must come from [`wsm_vu_new`] and not yet be freed.
 #[no_mangle]
-pub unsafe extern "C" fn wsm_vu_step(vu: *mut VuBallistics, channel: u32, linear: f32) -> f32 {
+pub unsafe extern "C" fn wsm_vu_step(vu: *mut VuBallistics, channel: u32, linear: f32, dt_ms: f32) -> f32 {
     if vu.is_null() {
         return 0.0;
     }
     // SAFETY: a live handle by contract.
-    unsafe { &mut *vu }.step(channel as usize, linear)
+    unsafe { &mut *vu }.step(channel as usize, linear, dt_ms)
 }
 
 /// Current smoothed reading in dBFS for a channel.
@@ -243,6 +246,61 @@ pub unsafe extern "C" fn wsm_vu_free(vu: *mut VuBallistics) {
 }
 
 // ---- scalars -------------------------------------------------------------------------------
+
+/// How many marks the VU scale has (LUNA-agnostic; the A-type VU scale).
+#[no_mangle]
+pub extern "C" fn wsm_scale_mark_count() -> u32 {
+    vu::SCALE_MARKS.len() as u32
+}
+
+/// The VU scale mark at `index`, in VU, or NaN when out of range.
+#[no_mangle]
+pub extern "C" fn wsm_scale_mark(index: u32) -> f32 {
+    vu::SCALE_MARKS.get(index as usize).copied().unwrap_or(f32::NAN)
+}
+
+/// Where the red band starts and ends, in VU.
+#[no_mangle]
+pub extern "C" fn wsm_red_band_from() -> f32 {
+    vu::RED_BAND_FROM
+}
+
+#[no_mangle]
+pub extern "C" fn wsm_red_band_to() -> f32 {
+    vu::RED_BAND_TO
+}
+
+/// Where 0 VU sits along the arc, as a fraction of full-scale deflection.
+#[no_mangle]
+pub extern "C" fn wsm_arc_units_at_zero_vu() -> f32 {
+    vu::ARC_UNITS_AT_ZERO_VU
+}
+
+/// The VU movement's time constant and its 99%-of-a-step integration time, in milliseconds.
+#[no_mangle]
+pub extern "C" fn wsm_vu_tau_ms() -> f32 {
+    vu::TAU_MS
+}
+
+#[no_mangle]
+pub extern "C" fn wsm_vu_integration_ms() -> f32 {
+    vu::INTEGRATION_MS
+}
+
+#[no_mangle]
+pub extern "C" fn wsm_default_calibration_dbfs() -> f32 {
+    scale::DEFAULT_CALIBRATION_DBFS
+}
+
+#[no_mangle]
+pub extern "C" fn wsm_min_calibration_dbfs() -> f32 {
+    scale::MIN_CALIBRATION_DBFS
+}
+
+#[no_mangle]
+pub extern "C" fn wsm_max_calibration_dbfs() -> f32 {
+    scale::MAX_CALIBRATION_DBFS
+}
 
 /// A meter percent (what the engine publishes, `units = "percent"`) to dBFS.
 #[no_mangle]

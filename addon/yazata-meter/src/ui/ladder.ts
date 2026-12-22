@@ -10,7 +10,8 @@
 /** Ladder thresholds in dBFS, bottom segment first: 12 LEDs at 3 dB steps to +3. */
 export const LADDER_THRESHOLDS = [-30, -27, -24, -21, -18, -15, -12, -9, -6, -3, 0, 3];
 
-const LADDER_GEOMETRY = { width: 34, height: 232, segmentHeight: 14, gap: 4 };
+/** Ladder geometry in SVG units. Tall and narrow, so it fills its column without letterboxing. */
+const LADDER_GEOMETRY = { width: 34, height: 300, segmentHeight: 19, gap: 5 };
 const LED_COLOURS = { green: ['#123d1c', '#3ee06a'], amber: ['#3d2c07', '#ffb020'], red: ['#3d0f0c', '#ff3b30'] };
 
 function colourFor(threshold: number): keyof typeof LED_COLOURS {

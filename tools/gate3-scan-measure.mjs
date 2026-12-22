@@ -26,13 +26,13 @@ const root = join(here, '..');
 
 // The Add-On's own modules, imported as TypeScript: node strips the types, so the reader and the
 // core shim under test are literally the ones the page runs.
-const { decodeWav } = await import(pathToFileURL(join(root, 'addon', 'ws-meter', 'src', 'wav.ts')).href);
+const { decodeWav } = await import(pathToFileURL(join(root, 'addon', 'yazata-meter', 'src', 'wav.ts')).href);
 
 function findRender() {
   const given = process.argv[2];
   if (given) return given;
   const candidates = readdirSync('/tmp')
-    .filter((name) => name.startsWith('wsm-truepeak-scan-') && name.endsWith('.wav'))
+    .filter((name) => name.startsWith('yzm-truepeak-scan-') && name.endsWith('.wav'))
     .map((name) => join('/tmp', name));
   if (!candidates.length) return undefined;
   // The most recent one, which is the last scan that ran.
@@ -68,23 +68,23 @@ const audio = decodeWav(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + 
 console.log(`decoded      ${audio.format}, ${audio.channels}ch, ${audio.sampleRate} Hz, ${audio.frames} frames (${(audio.frames / audio.sampleRate).toFixed(2)} s)`);
 
 // The Add-On's core, loaded from the artifact the page loads.
-const wasmBytes = readFileSync(join(root, 'addon', 'ws-meter', 'ws_meter_core.wasm'));
+const wasmBytes = readFileSync(join(root, 'addon', 'yazata-meter', 'yazata_meter_core.wasm'));
 const { instance } = await WebAssembly.instantiate(wasmBytes, {});
 const wasm = instance.exports;
-const meter = wasm.wsm_true_peak_new(audio.channels, audio.sampleRate);
+const meter = wasm.yzm_true_peak_new(audio.channels, audio.sampleRate);
 const BLOCK = 8192;
 for (let start = 0; start < audio.frames; start += BLOCK) {
   const frames = Math.min(BLOCK, audio.frames - start);
   const slice = audio.samples.subarray(start * audio.channels, (start + frames) * audio.channels);
-  const pointer = wasm.wsm_buf_alloc(slice.length * 4);
+  const pointer = wasm.yzm_buf_alloc(slice.length * 4);
   new Float32Array(wasm.memory.buffer, pointer, slice.length).set(slice);
-  wasm.wsm_true_peak_add(meter, pointer, frames, slice.length * 4);
-  wasm.wsm_buf_free(pointer, slice.length * 4);
+  wasm.yzm_true_peak_add(meter, pointer, frames, slice.length * 4);
+  wasm.yzm_buf_free(pointer, slice.length * 4);
 }
-const dbtp = wasm.wsm_true_peak_dbtp(meter);
-const sampleDbfs = wasm.wsm_true_peak_sample_dbfs(meter);
-const oversampled = wasm.wsm_true_peak_oversampled(meter) === 1;
-wasm.wsm_true_peak_free(meter);
+const dbtp = wasm.yzm_true_peak_dbtp(meter);
+const sampleDbfs = wasm.yzm_true_peak_sample_dbfs(meter);
+const oversampled = wasm.yzm_true_peak_oversampled(meter) === 1;
+wasm.yzm_true_peak_free(meter);
 
 const ffmpeg = ffmpegTruePeak(path);
 console.log(`\nAdd-On core  true peak ${dbtp.toFixed(3)} dBTP   (sample peak ${sampleDbfs.toFixed(3)} dBFS, oversampled: ${oversampled})`);

@@ -1,9 +1,9 @@
 {
-  "name": "ws_meter",
+  "name": "yazata_meter",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "WS Meter, a LUNA Add On built with @uaudio/luna-builder-sdk",
+  "description": "Yazata's Meter, a LUNA Add On built with @uaudio/luna-builder-sdk",
   "scripts": {
     "build": "tsc && vite build",
     "dev": "vite build --watch",
@@ -13,7 +13,7 @@
     "serve": "ua-builder serve",
     "install-addon": "npm run build && ua-builder install",
     "pack": "npm run build:core && npm run build && ua-builder pack",
-    "build:core": "PATH=\"$HOME/.cargo/bin:$PATH\" cargo build --release --target wasm32-unknown-unknown --manifest-path ../../core/Cargo.toml && cp ../../core/target/wasm32-unknown-unknown/release/ws_meter_core.wasm ./ws_meter_core.wasm"
+    "build:core": "PATH=\"$HOME/.cargo/bin:$PATH\" cargo build --release --target wasm32-unknown-unknown --manifest-path ../../core/Cargo.toml && cp ../../core/target/wasm32-unknown-unknown/release/yazata_meter_core.wasm ./yazata_meter_core.wasm"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

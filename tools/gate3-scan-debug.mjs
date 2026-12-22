@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { engineTree } from './luna-connect.mjs';
 
-const ADD_ON_ID = 'com.grobbie.wsmeter';
+const ADD_ON_ID = 'com.grobbie.yazatameter';
 
 async function main() {
   const tree = await engineTree();
@@ -32,16 +32,16 @@ async function main() {
   console.log('temp directory :', tmpdir(), '\n');
 
   const candidates = [
-    { label: 'package subfolder', path: `${packagePath}/ws-meter/wsm-scan-debug.wav` },
-    { label: 'package root     ', path: `${packagePath}/wsm-scan-debug.wav` },
-    { label: 'temp directory   ', path: join(tmpdir(), `wsm-scan-debug-${session.uid.slice(0, 8)}.wav`) },
+    { label: 'package subfolder', path: `${packagePath}/yazata-meter/yzm-scan-debug.wav` },
+    { label: 'package root     ', path: `${packagePath}/yzm-scan-debug.wav` },
+    { label: 'temp directory   ', path: join(tmpdir(), `yzm-scan-debug-${session.uid.slice(0, 8)}.wav`) },
   ];
 
   for (const candidate of candidates) {
     console.log(`--- ${candidate.label}  ${candidate.path}`);
     let bounced;
     try {
-      bounced = await session.bounceMain({ outputPath: candidate.path, name: 'WS Meter scan debug' });
+      bounced = await session.bounceMain({ outputPath: candidate.path, name: "Yazata's Meter scan debug" });
     } catch (error) {
       console.log(`    bounceMain threw: ${error.code ?? error.name}: ${error.message}`);
       continue;

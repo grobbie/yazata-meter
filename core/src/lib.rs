@@ -1,4 +1,4 @@
-//! WS Meter DSP core.
+//! Yazata's Meter DSP core.
 //!
 //! Everything here runs inside the Add-On page as WebAssembly. Three jobs:
 //!

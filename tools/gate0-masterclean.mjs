@@ -37,9 +37,9 @@ async function main() {
   };
 
   await session.tracks.load();
-  const track = session.tracks.items.find((t) => t.name.value === 'WS Meter calibration');
+  const track = session.tracks.items.find((t) => /calibration/i.test(t.name.value ?? ''));
   if (!track) {
-    console.log('no "WS Meter calibration" track: run tools/gate0-dynamics.mjs first');
+    console.log('no calibration track found: run tools/gate0-dynamics.mjs first');
     await luna.close();
     process.exit(1);
   }

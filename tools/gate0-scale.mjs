@@ -89,7 +89,7 @@ async function main() {
   const ticksPerSecond = (tempo / 60) * Luna.TICKS_PER_BEAT;
   const clipTicks = Math.ceil(SECONDS * ticksPerSecond);
   const step = Math.ceil((SECONDS + GAP_SECONDS) * ticksPerSecond);
-  const [track] = await session.newTrack({ name: 'WS Meter scale', trackType: 'audio', stemFormat: 'stereo' });
+  const [track] = await session.newTrack({ name: "Yazata's Meter scale", trackType: 'audio', stemFormat: 'stereo' });
 
   const meters = {
     track: `/sessions/${session.uid}/tracks/${track.id}/outputs/main/meters/level`,

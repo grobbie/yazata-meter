@@ -47,9 +47,9 @@ async function main() {
 
   // The track the dynamics script left behind.
   await session.tracks.load();
-  const calibration = session.tracks.items.find((t) => t.name.value === 'WS Meter calibration');
+  const calibration = session.tracks.items.find((t) => /calibration/i.test(t.name.value ?? ''));
   if (!calibration) {
-    console.log('no "WS Meter calibration" track: run tools/gate0-dynamics.mjs first');
+    console.log('no calibration track found: run tools/gate0-dynamics.mjs first');
     await luna.close();
     process.exit(1);
   }

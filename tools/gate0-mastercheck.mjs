@@ -3,7 +3,7 @@
  *
  *   node tools/gate0-mastercheck.mjs
  *
- * Plays the three tones the dynamics script left on the "WS Meter calibration" track and prints
+ * Plays the three tones the dynamics script left on the "Yazata's Meter calibration" track and prints
  * the master meter against the value the track meter's exact scale predicts. If the master still
  * carries extensions, its reading will not match; a clean master matches to the last decimal.
  */
@@ -42,9 +42,9 @@ async function main() {
   };
 
   await session.tracks.load();
-  const track = session.tracks.items.find((t) => t.name.value === 'WS Meter calibration');
+  const track = session.tracks.items.find((t) => /calibration/i.test(t.name.value ?? ''));
   if (!track) {
-    console.log('no "WS Meter calibration" track: run tools/gate0-dynamics.mjs first');
+    console.log('no calibration track found: run tools/gate0-dynamics.mjs first');
     await luna.close();
     process.exit(1);
   }

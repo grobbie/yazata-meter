@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadCore } from '../src/core/core';
 
-const wasmBytes = readFileSync(new URL('../ws_meter_core.wasm', import.meta.url));
+const wasmBytes = readFileSync(new URL('../yazata_meter_core.wasm', import.meta.url));
 
 /** A fetch that answers with `bytes`, or with a status when `status` is not 200. */
 function stubFetch(bytes: ArrayBuffer | null, status = 200, body = 'ok'): void {

@@ -83,7 +83,7 @@ async function main() {
 
   const tempo = session.transport.tempo.value ?? 120;
   const clipTicks = Math.ceil(SECONDS * (tempo / 60) * Luna.TICKS_PER_BEAT);
-  const [track] = await session.newTrack({ name: 'WS Meter calibration', trackType: 'audio', stemFormat: 'stereo' });
+  const [track] = await session.newTrack({ name: "Yazata's Meter calibration", trackType: 'audio', stemFormat: 'stereo' });
 
   for (const [index, level] of CLIP_LEVELS.entries()) {
     const source = await session.importPath(files[index]);

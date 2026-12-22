@@ -1,5 +1,5 @@
 /**
- * The VU face: a vintage stereo VU movement, as on a Revox A77's meter block.
+ * The VU face: a vintage stereo VU movement, as on a classic tape machine's meter block.
  *
  * The geometry is not decoration — the scale's marks, their positions along the arc and the red
  * band all come from the DSP core (`scaleMarkGeometry`), so the face and the movement cannot

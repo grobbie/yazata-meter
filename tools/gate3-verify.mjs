@@ -61,9 +61,9 @@ async function main() {
   if (!tree) process.exit(1);
   const { luna, session, raw } = tree;
   await session.tracks.load();
-  const track = session.tracks.items.find((t) => t.name.value === 'WS Meter calibration');
+  const track = session.tracks.items.find((t) => /calibration/i.test(t.name.value ?? ''));
   if (!track) {
-    console.log('no "WS Meter calibration" track: run tools/gate0-dynamics.mjs first');
+    console.log('no calibration track found: run tools/gate0-dynamics.mjs first');
     await luna.close();
     process.exit(1);
   }
@@ -95,14 +95,14 @@ async function main() {
 
   const probeUrl = 'http://localhost:8790/?port=4718';
   const wait = "(() => { const t = document.querySelector('.needle')?.style.transform ?? ''; const m = t.match(/-?[0-9.]+/); return m ? Math.abs(Number(m[0])) < 40 : false; })()";
-  const expr = "(() => ({ needleL: document.querySelectorAll('.needle')[0]?.style.transform, readout: document.querySelector('.readout')?.dataset.value, aria: document.querySelector('.readout')?.getAttribute('aria-label'), leds: Array.from(document.querySelectorAll('.led')).map((l,i)=>l.getAttribute('opacity')==='1'?i:null).filter(v=>v!==null), status: document.getElementById('status')?.textContent, session: document.getElementById('session')?.textContent, core: document.getElementById('core-source')?.textContent }))()";
+  const expr = "(() => ({ needleL: document.querySelectorAll('.needle')[0]?.style.transform, readout: document.querySelector('.readout')?.dataset.value, aria: document.querySelector('.readout')?.getAttribute('aria-label'), leds: Array.from(document.querySelectorAll('.led')).map((l,i)=>l.getAttribute('opacity')==='1'?i:null).filter(v=>v!==null), status: document.getElementById('status')?.textContent, session: document.getElementById('session')?.textContent }))()";
 
   console.log('probing the panel while the tone plays...');
   const stdout = await new Promise((resolve, reject) => {
     execFile(
       process.execPath,
       [cli, 'probe', probeUrl, '--wait', wait, '--timeout', '45000', '--expr', expr],
-      { cwd: join(here, '..', 'addon', 'ws-meter'), timeout: 120_000, maxBuffer: 8 * 1024 * 1024 },
+      { cwd: join(here, '..', 'addon', 'yazata-meter'), timeout: 120_000, maxBuffer: 8 * 1024 * 1024 },
       (error, out) => (error && !out ? reject(error) : resolve(out)),
     );
   });
@@ -120,7 +120,6 @@ async function main() {
   const readoutDbfs = Number(panel.readout ?? Number.NaN);
 
   console.log(`\nsession            ${panel.session}   (${panel.status})`);
-  console.log(`core               ${panel.core}`);
   console.log(`engine samples     ${samples.length}, median percent ${engineMedian.toFixed(4)} -> ${engineDbfs.toFixed(2)} dBFS`);
   console.log(`panel needle       ${panel.needleL} -> ${needleDbfs.toFixed(2)} dBFS at the -18 dBFS calibration`);
   console.log(`panel readout      "${panel.readout}"  (aria: ${panel.aria})`);

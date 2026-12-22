@@ -9,9 +9,9 @@ true-peak scan runs inside LUNA and agrees with an independent measurement of th
 
     npm run install-addon        # npm run build && ua-builder install
 
-    Linked /Library/Application Support/Universal Audio/LUNA/Add Ons/WS Meter
-      -> /Users/robgibbon/hermes/ws_meter/addon/ws-meter
-    LUNA will list: WS Meter (com.grobbie.wsmeter) under Add Ons > Windows
+    Linked /Library/Application Support/Universal Audio/LUNA/Add Ons/Yazata's Meter
+      -> /Users/robgibbon/hermes/yazata_meter/addon/yazata-meter
+    LUNA will list: Yazata's Meter (com.grobbie.yazatameter) under Add Ons > Windows
 
 A **symlink**, not a copy: the installed Add-On is the working tree, so a rebuild is picked up
 without reinstalling. No administrator password was needed on this machine (the folder already
@@ -42,7 +42,7 @@ path there (as it should; oversampling is skipped only at 192 kHz and above).
 The page's final step cannot run outside LUNA (see below), but everything either side of it can, and
 `tools/gate3-scan-measure.mjs` checks it with the Add-On's own reader and core:
 
-    render       /tmp/wsm-truepeak-scan-0d54044c954e440f.wav  (6416102 bytes)
+    render       /tmp/yzm-truepeak-scan-0d54044c954e440f.wav  (6416102 bytes)
     decoded      float32, 2ch, 44100 Hz, 801992 frames (18.19 s)
     Add-On core  true peak -4.775 dBTP   (sample peak -4.791 dBFS, oversampled)
     ffmpeg       true peak -4.800 dBTP
@@ -88,7 +88,7 @@ evidence.
 **An Add-On cannot delete a file.** There is no delete command anywhere in the SDK — not on the GUI
 namespace, not on the workspace. Anything written lingers, so the scan must not write into the
 user's session package: this session lives in iCloud Drive, and a 6.4 MB render per scan would sync
-every time. The scan writes `/tmp/wsm-truepeak-scan-<session uid>.wav` instead: stable per session
+every time. The scan writes `/tmp/yzm-truepeak-scan-<session uid>.wav` instead: stable per session
 (so scans cannot accumulate), overwritten by the next scan, and outside the project. The Add-On's
 manifest description says so.
 
@@ -116,7 +116,8 @@ clamped to the same range as the display so the two can never disagree. And the 
 
 ## One thing left in the user's session
 
-`wsm-scan-debug.wav` (~6.4 MB) sits in the session package from a diagnostic bounce. It cannot be
-removed from a shell — iCloud's `Mobile Documents` is protected — and the SDK has no delete, so it
-needs deleting in Finder: `~/Library/Mobile Documents/com~apple~CloudDocs/Luna Projects/Untitled/Untitled.luna/`.
+`wsm-scan-debug.wav` (~6.4 MB) sits in the session package from a diagnostic bounce, named before the
+project became Yazata's Meter. It cannot be removed from a shell — iCloud's `Mobile Documents` is
+protected — and the SDK has no delete, so it needs deleting in Finder:
+`~/Library/Mobile Documents/com~apple~CloudDocs/Luna Projects/Untitled/Untitled.luna/`.
 No further renders will be written there.

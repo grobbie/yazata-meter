@@ -1,4 +1,4 @@
-// WS Meter: the meter model. No DOM here, so tests exercise it against Luna.MockEngine.
+// Yazata's Meter: the meter model. No DOM here, so tests exercise it against Luna.MockEngine.
 //
 // The chain, and why it is this chain:
 //
@@ -9,10 +9,10 @@
 //
 // `Luna` is the global the page loads from vendor/luna.global.js; do not import the SDK here.
 
-import type { CoreLoad, MeterCore } from './core/core';
+import type { MeterCore } from './core/core';
 
 /** The Add-On's id: it names the page's storage on macOS and the storage context here. */
-export const ADD_ON_ID = 'com.grobbie.wsmeter';
+export const ADD_ON_ID = 'com.grobbie.yazatameter';
 
 const CALIBRATION_KEY = 'calibrationDbfs';
 
@@ -333,9 +333,4 @@ export function scaleMarkGeometry(core: MeterCore): Array<{ vu: number; deflecti
     deflection: core.deflection(vu),
     inRed: vu >= core.redBand.from && vu <= core.redBand.to,
   }));
-}
-
-/** A short description of which core is running, for the panel's status line. */
-export function describeCore(load: CoreLoad): string {
-  return load.source === 'wasm' ? 'Rust core (wasm)' : `TypeScript core (${load.detail})`;
 }

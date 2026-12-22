@@ -4,7 +4,7 @@
  *
  *   node tools/gate3-play.mjs [seconds]
  *
- * Loops the -18 dBFS clip that the dynamics run left on the "WS Meter calibration" track, because
+ * Loops the -18 dBFS clip that the dynamics run left on the "Yazata's Meter calibration" track, because
  * a 6-second clip is shorter than the time a probe needs to start a browser and connect. The tone
  * is the one the default calibration calls 0 VU, so the page should read 0 VU and -18.0 dBFS while
  * this runs.
@@ -19,9 +19,9 @@ const tree = await engineTree();
 if (!tree) process.exit(1);
 const { luna, session } = tree;
 await session.tracks.load();
-const track = session.tracks.items.find((t) => t.name.value === 'WS Meter calibration');
+const track = session.tracks.items.find((t) => /calibration/i.test(t.name.value ?? ''));
 if (!track) {
-  console.log('no "WS Meter calibration" track in this session: run tools/gate0-dynamics.mjs first');
+  console.log('no calibration track in this session: run tools/gate0-dynamics.mjs first');
   await luna.close();
   process.exit(1);
 }

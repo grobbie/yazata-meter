@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const wasmPath = join(here, '..', 'core', 'target', 'wasm32-unknown-unknown', 'release', 'ws_meter_core.wasm');
+const wasmPath = join(here, '..', 'core', 'target', 'wasm32-unknown-unknown', 'release', 'yazata_meter_core.wasm');
 const referencePath = join(here, 'reference-truepeak.json');
 
 let failures = 0;
@@ -86,44 +86,44 @@ console.log(`wasm imports: ${imports.length === 0 ? 'none (self-contained)' : im
 const instance = await WebAssembly.instantiate(module, {});
 const wasm = instance.exports;
 
-check('abi version', wasm.wsm_abi_version(), 2, 0);
-check('max channels', wasm.wsm_max_channels(), 8, 0);
+check('abi version', wasm.yzm_abi_version(), 2, 0);
+check('max channels', wasm.yzm_max_channels(), 8, 0);
 
 // The meter's published scale, against the levels measured on LUNA 3.1.3 (docs/gate0-meter-scale.md).
 // Above -20 dBFS it is exactly (33 + dBFS) / 33; below that the ruler tapers, and these points are
 // the measured taper rather than a guess.
-check('meter percent for -18 dBFS', wasm.wsm_meter_percent_to_dbfs(0.454545), -18, 0.01);
-check('meter percent for -6 dBFS', wasm.wsm_meter_percent_to_dbfs(0.818182), -6, 0.01);
-check('meter percent for -21 dBFS', wasm.wsm_meter_percent_to_dbfs(0.363636), -21, 0.01);
-check('meter percent for -30 dBFS (tapered)', wasm.wsm_meter_percent_to_dbfs(0.242424), -30, 0.01);
-check('meter percent for -48 dBFS (tapered)', wasm.wsm_meter_percent_to_dbfs(0.077922), -48, 0.01);
-check('meter percent for -60 dBFS is silence', wasm.wsm_meter_percent_to_dbfs(0), Number.NEGATIVE_INFINITY, 0);
-check('dBFS -18 back to a meter percent', wasm.wsm_dbfs_to_meter_percent(-18), 0.454545, 0.0001);
-check('dBFS -60 is an empty bar', wasm.wsm_dbfs_to_meter_percent(-60), 0, 0);
+check('meter percent for -18 dBFS', wasm.yzm_meter_percent_to_dbfs(0.454545), -18, 0.01);
+check('meter percent for -6 dBFS', wasm.yzm_meter_percent_to_dbfs(0.818182), -6, 0.01);
+check('meter percent for -21 dBFS', wasm.yzm_meter_percent_to_dbfs(0.363636), -21, 0.01);
+check('meter percent for -30 dBFS (tapered)', wasm.yzm_meter_percent_to_dbfs(0.242424), -30, 0.01);
+check('meter percent for -48 dBFS (tapered)', wasm.yzm_meter_percent_to_dbfs(0.077922), -48, 0.01);
+check('meter percent for -60 dBFS is silence', wasm.yzm_meter_percent_to_dbfs(0), Number.NEGATIVE_INFINITY, 0);
+check('dBFS -18 back to a meter percent', wasm.yzm_dbfs_to_meter_percent(-18), 0.454545, 0.0001);
+check('dBFS -60 is an empty bar', wasm.yzm_dbfs_to_meter_percent(-60), 0, 0);
 
 // Scalars, including the clamping the UI cannot be trusted to do alone.
-check('calibration clamps -30 to -22', wasm.wsm_clamp_calibration_dbfs(-30), -22, 0);
-check('calibration recovers NaN to -18', wasm.wsm_clamp_calibration_dbfs(Number.NaN), -18, 0);
-check('half scale is -6.0206 dBFS', wasm.wsm_linear_to_dbfs(0.5), -6.0206, 0.001);
-check('0 VU sits at +18 deg', wasm.wsm_needle_deg(0), 18, 0.001);
-check('0 VU is 70% of the arc', wasm.wsm_deflection(0), 0.70, 0.0001);
-check('-18 dBFS at -18 calibration is 0 VU', wasm.wsm_vu_db(-18, -18), 0, 0.0001);
+check('calibration clamps -30 to -22', wasm.yzm_clamp_calibration_dbfs(-30), -22, 0);
+check('calibration recovers NaN to -18', wasm.yzm_clamp_calibration_dbfs(Number.NaN), -18, 0);
+check('half scale is -6.0206 dBFS', wasm.yzm_linear_to_dbfs(0.5), -6.0206, 0.001);
+check('0 VU sits at +18 deg', wasm.yzm_needle_deg(0), 18, 0.001);
+check('0 VU is 70% of the arc', wasm.yzm_deflection(0), 0.70, 0.0001);
+check('-18 dBFS at -18 calibration is 0 VU', wasm.yzm_vu_db(-18, -18), 0, 0.0001);
 
 // True peak over an interleaved buffer carried through wasm memory, exactly as the page does it.
 function measureTruePeak({ interleaved, frames, channels, sampleRate }) {
   const bytes = interleaved.length * 4;
-  const ptr = wasm.wsm_buf_alloc(bytes);
+  const ptr = wasm.yzm_buf_alloc(bytes);
   if (ptr === 0) throw new Error('transfer buffer allocation failed');
   try {
     new Float32Array(wasm.memory.buffer, ptr, interleaved.length).set(interleaved);
-    const meter = wasm.wsm_true_peak_new(channels, sampleRate);
-    const dbtp = wasm.wsm_true_peak_add(meter, ptr, frames, bytes);
-    const samplePeak = wasm.wsm_true_peak_sample_dbfs(meter);
-    const oversampled = wasm.wsm_true_peak_oversampled(meter);
-    wasm.wsm_true_peak_free(meter);
+    const meter = wasm.yzm_true_peak_new(channels, sampleRate);
+    const dbtp = wasm.yzm_true_peak_add(meter, ptr, frames, bytes);
+    const samplePeak = wasm.yzm_true_peak_sample_dbfs(meter);
+    const oversampled = wasm.yzm_true_peak_oversampled(meter);
+    wasm.yzm_true_peak_free(meter);
     return { dbtp, samplePeak, oversampled };
   } finally {
-    wasm.wsm_buf_free(ptr, bytes);
+    wasm.yzm_buf_free(ptr, bytes);
   }
 }
 

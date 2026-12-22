@@ -1,4 +1,4 @@
-// WS Meter: DOM wiring and the live meter.
+// Yazata's Meter: DOM wiring and the live meter.
 //
 // npm run build bundles this file and everything it imports into dist/main.js, one classic
 // script (an IIFE) that index.html loads after vendor/luna.global.js.
@@ -13,7 +13,6 @@ import { loadCore } from './core/core';
 import {
   ADD_ON_ID,
   attachMasterMeter,
-  describeCore,
   loadCalibration,
   MeterModel,
   saveCalibration,
@@ -34,10 +33,6 @@ function $(id: string): HTMLElement {
 
 async function main(): Promise<void> {
   const load = await loadCore();
-  const corePill = $('core-source');
-  corePill.textContent = `core: ${load.source === 'wasm' ? 'rust/wasm' : 'typescript'}`;
-  corePill.classList.toggle('warn', load.source !== 'wasm');
-  corePill.setAttribute('title', describeCore(load));
 
   const faces: VuFace[] = [createVuFace('L', load.core), createVuFace('R', load.core)];
   $('face-left').appendChild(faces[0]!.element);

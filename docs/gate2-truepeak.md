@@ -10,7 +10,7 @@ Reproduce:
     python3 tools/make-reference-wavs.py                  # writes the reference WAVs
     node tools/check-wasm.mjs                             # measures the artifact, exits non-zero on failure
 
-Artifact: `core/target/wasm32-unknown-unknown/release/ws_meter_core.wasm`, 23 KB, and it declares
+Artifact: `core/target/wasm32-unknown-unknown/release/yazata_meter_core.wasm`, 23 KB, and it declares
 **no imports** — nothing to satisfy at instantiation, no WASI, no host shim.
 
 ## Coefficient provenance

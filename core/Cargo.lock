@@ -3,5 +3,5 @@
 version = 3
 
 [[package]]
-name = "ws-meter-core"
+name = "yazata-meter-core"
 version = "0.1.0"

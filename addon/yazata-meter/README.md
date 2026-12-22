@@ -1,4 +1,4 @@
-# WS Meter
+# Yazata's Meter
 
 A LUNA Add On built with `@uaudio/luna-builder-sdk`, in TypeScript.
 

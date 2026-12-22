@@ -39,7 +39,7 @@ const BLOCK_FRAMES = 8192;
  */
 export function primaryScanPath(sessionUid: string): string {
   const key = sessionUid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16) || 'session';
-  return `/tmp/wsm-truepeak-scan-${key}.wav`;
+  return `/tmp/yzm-truepeak-scan-${key}.wav`;
 }
 
 export const SCAN_FILE_NAME = 'wsm-truepeak-scan.wav';
@@ -123,7 +123,7 @@ export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeak
   let lastError: unknown;
   for (const candidate of candidates) {
     try {
-      const bounced = await session.bounceMain({ outputPath: candidate, name: 'WS Meter true peak scan' });
+      const bounced = await session.bounceMain({ outputPath: candidate, name: "Yazata's Meter true peak scan" });
       try {
         await bounced.render.done();
       } finally {

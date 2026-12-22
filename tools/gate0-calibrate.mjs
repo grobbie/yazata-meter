@@ -114,7 +114,7 @@ async function main() {
   try {
     const tempo = session.transport.tempo.value ?? 120;
     const clipTicks = Math.ceil(SECONDS * (tempo / 60) * Luna.TICKS_PER_BEAT);
-    [track] = await session.newTrack({ name: 'WS Meter calibration', trackType: 'audio', stemFormat: 'stereo' });
+    [track] = await session.newTrack({ name: "Yazata's Meter calibration", trackType: 'audio', stemFormat: 'stereo' });
     console.log(`track ${track.id} created; session tempo ${tempo} bpm; clip length ${clipTicks} ticks\n`);
 
     const header = 'signal        peak dBFS   pushes   level med    level max    peak max   |   20log(level med)   20log(peak max)   units';

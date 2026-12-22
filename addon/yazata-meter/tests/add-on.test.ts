@@ -12,7 +12,7 @@ import {
   type MeterReading,
 } from '../src/logic';
 
-const wasmBytes = readFileSync(new URL('../ws_meter_core.wasm', import.meta.url));
+const wasmBytes = readFileSync(new URL('../yazata_meter_core.wasm', import.meta.url));
 
 let core: MeterCore;
 

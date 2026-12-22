@@ -1,10 +1,10 @@
 [package]
-name = "ws-meter-core"
+name = "yazata-meter-core"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.74"
 license = "MIT OR Apache-2.0"
-description = "DSP core for the WS Meter LUNA Add-On: VU ballistics, VU scale mapping and ITU-R BS.1770 true-peak estimation."
+description = "DSP core for the Yazata's Meter LUNA Add-On: VU ballistics, VU scale mapping and ITU-R BS.1770 true-peak estimation."
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -1,4 +1,4 @@
-# WS Meter — design and decisions
+# Yazata's Meter — design and decisions
 
 LUNA Add-On: master-bus VU + peak metering. Built with the LUNA Builder SDK 3.1.3
 (web page + `manifest.json`, loaded into LUNA's WebKit view; engine over localhost WebSocket).
@@ -30,7 +30,7 @@ LUNA Add-On: master-bus VU + peak metering. Built with the LUNA Builder SDK 3.1.
 
 ## Architecture
 
-    addon/ws-meter/          the Add-On (strict TypeScript, Vite build)
+    addon/yazata-meter/          the Add-On (strict TypeScript, Vite build)
       src/logic.ts           testable logic, no DOM
       src/main.ts            DOM binding, subscription lifetime
       src/ui/                VU faces (SVG), LED ladder, 7-segment readout

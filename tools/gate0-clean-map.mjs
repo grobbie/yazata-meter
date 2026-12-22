@@ -102,7 +102,7 @@ async function main() {
 
   const tempo = session.transport.tempo.value ?? 120;
   const clipTicks = Math.ceil(SECONDS * (tempo / 60) * Luna.TICKS_PER_BEAT);
-  const [track] = await session.newTrack({ name: 'WS Meter clean sweep', trackType: 'audio', stemFormat: 'stereo' });
+  const [track] = await session.newTrack({ name: "Yazata's Meter clean sweep", trackType: 'audio', stemFormat: 'stereo' });
 
   const trackTape = `/sessions/${session.uid}/tracks/${track.id}/effects/tape`;
   const masterTape = `/sessions/${session.uid}/buses/${master.id}/effects/tape`;

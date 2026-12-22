@@ -434,7 +434,7 @@ pub fn draw(
         Color32::WHITE,
     );
 
-    // ---- the maker's link: hover shows a hand and an underline; a click asks to open it -----
+    // ---- the maker's link: hover shows a hand and turns the text orange; a click asks to open it
     let link = bar(600.0, 340.0, 94.0, 24.0);
     let hovering = painter.ctx().pointer_hover_pos().is_some_and(|pos| link.contains(pos));
     if hovering {
@@ -447,16 +447,6 @@ pub fn draw(
         FontId::proportional(10.0 * scale),
         if hovering { ORANGE } else { Color32::from_rgb(110, 110, 118) },
     );
-    if hovering {
-        let underline_y = link.center().y + 6.0 * scale;
-        painter.line_segment(
-            [
-                Pos2::new(link.left() + 22.0 * scale, underline_y),
-                Pos2::new(link.right() - 22.0 * scale, underline_y),
-            ],
-            Stroke::new(1.0 * scale, ORANGE),
-        );
-    }
     if hit(link) {
         action = Action::OpenWebsite;
     }

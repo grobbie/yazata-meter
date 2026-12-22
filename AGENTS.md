@@ -17,7 +17,7 @@ us here.
 | `core/` | The DSP in Rust: VU ballistics, the measured meter scale, an ITU-R BS.1770-4 true-peak estimator. Compiled to `wasm32-unknown-unknown`. **No dependencies at all** — not even `wasm-bindgen`. The ABI is hand-written in `core/src/ffi.rs`, the only `unsafe` in the crate, so the artifact has no supply chain and no import surface. |
 | `addon/yazata-meter/` | The page. Strict TypeScript, bundled by Vite. `index.html`, `styles.css`, `manifest.json`, `vendor/luna.global.js` (the SDK's own global, vendored), and the built `yazata_meter_core.wasm` beside it. |
 | `docs/` | `DESIGN.md`, the gate records (`gate0-meter-scale.md`, `gate2-truepeak.md`, `gate3-live.md`), `DRAWING.md`, `security-review.md`. |
-| `tools/` | The measurement harnesses: `gate0-*.mjs` (scale), `gate3-*.mjs` (live), `check-wasm.mjs`, `measure-render.mjs`, `probe-fixture.js`, `luna-connect.mjs`. `tools/luna-builder-sdk/` is a vendored SDK clone and is **gitignored**. |
+| `tools/` | The measurement harnesses: `gate0-*.mjs` (scale), `gate3-*.mjs` (live), `check-wasm.mjs`, `measure-render.mjs`, `probe-fixture.js`, `luna-connect.mjs`, `preflight-marketplace.mjs` (the marketplace's own rules, run locally), `pack-release.sh` (the release build). `tools/luna-builder-sdk/` is a local SDK clone and is **gitignored** — the tools accept either it or the installed dependency. |
 
 Environment this was built and measured on: LUNA 3.1.3 (build 4723), macOS 27 arm64, engine on
 `localhost:4718`, Node 26, `ua-builder` 3.1.3, Rust stable with `wasm32-unknown-unknown`.
@@ -36,8 +36,9 @@ context, so changing the id resets the calibration.
 
 ```sh
 cd addon/yazata-meter
+npm install            # the SDK comes from its public repository (it is not on npm), pinned to a tag
 npm run build:core     # Rust -> wasm, then copy the artifact beside the page. AFTER ANY core change.
-npm run build          # tsc --noEmit + vite. The typecheck is the gate vitest does not provide.
+npm run build          # tsc && vite build. The typecheck is the gate vitest does not provide.
 npm test               # vitest: the page, the reader, the scan, the fake engine.
 
 cd ../../core
@@ -49,6 +50,9 @@ node tools/check-wasm.mjs                      # asserts the ARTIFACT: exports, 
                                                # reference values, and the overload clamp
 node tools/measure-render.mjs [file]           # measures a scan render offline; defaults to the
                                                # newest /tmp/yzm-truepeak-scan-*.wav
+node tools/preflight-marketplace.mjs           # the marketplace's own rules over the packed
+                                               # artifact and this repository, before submitting
+tools/pack-release.sh                          # the release build; needs no browser, so CI runs it
 npx ua-builder serve                           # http://localhost:8790/
 npx ua-builder probe "http://localhost:8790/" --mock tools/probe-fixture.js \
     --screenshot shot.png --expr "(() => ({...}))()"       # DOM evidence, mock engine
@@ -156,6 +160,19 @@ Learned by measurement, not from the docs — each one changed a design.
    measurement — asserted as an equality of every reported field, not as "both paths ran".
 
 ---
+
+## Releasing
+
+Tagging *is* the release: push a `v*` tag and CI tests the core and the page, builds both, packs the
+`.lunaaddon`, checks the manifest inside it, and publishes a GitHub release with the artifact
+attached. The release — not the tag, and not a build someone does by hand — is what the marketplace
+downloads. The notes come from `docs/release-notes-<version>.md`, so the text a UA maintainer reads is
+reviewed in the repository. **[`docs/publishing.md`](docs/publishing.md) has the whole process**, the
+submission steps, and the marketplace's own requirements.
+
+Two things it enforces that are easy to get wrong: the release must not be a draft or a pre-release,
+and **never replace files inside a release that has already been checked** — publish a new release
+instead.
 
 ## Do not
 

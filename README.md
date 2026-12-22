@@ -43,12 +43,16 @@ check order and the platform facts the code is built around.
 
 ## Credits and licence
 
+Yazata's Meter is released under the **Apache License 2.0** — see [`LICENSE`](LICENSE).
+
 - The DSP core is Rust — VU ballistics, the meter-scale mapping and an ITU-R BS.1770-4 true-peak
   estimator — compiled to WebAssembly, with no dependencies. The page is strict TypeScript.
 - The signature on the face is set in **Sacramento** by Brian J. Bonislawsky DBA Astigmatic, under
   the SIL Open Font License 1.1; the licence ships beside the font in
   `addon/yazata-meter/assets/fonts/`.
-- Built with the **LUNA Builder SDK** (Apache-2.0 with its Supplemental Terms).
+- Built with the **LUNA Builder SDK**, fetched from its public repository as a dev dependency
+  (Apache-2.0 with its Supplemental Terms). It is not published on npm, so the dependency is a git
+  reference pinned to a release tag.
 
 **Not affiliated with or endorsed by Universal Audio.** LUNA and UA are their marks; this is an
 independent Add-On built with their published SDK.

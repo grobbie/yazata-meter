@@ -1,16 +1,26 @@
 /**
  * Shared connection helper for the Gate 0 scripts.
  *
- * Imports the vendored SDK by path rather than by package name, so these tools live outside the
+ * Resolves the SDK from the Add-On's dev dependency — fetched from its public repository — and falls
+ * back to a clone beside these tools, which is how it used to arrive. These tools live outside the
  * Add-On folder and are never packed into the distributed .lunaaddon.
  */
 
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const sdkEntry = join(here, 'luna-builder-sdk', 'plugins', 'ua-luna-builder', 'sdk', 'index.cjs');
+const SDK_FILES = ['plugins', 'ua-luna-builder', 'sdk', 'index.cjs'];
+const sdkCandidates = [
+  join(here, '..', 'addon', 'yazata-meter', 'node_modules', '@uaudio', 'luna-builder-sdk', ...SDK_FILES),
+  join(here, 'luna-builder-sdk', ...SDK_FILES),
+];
+const sdkEntry = sdkCandidates.find((candidate) => existsSync(candidate));
+if (!sdkEntry) {
+  throw new Error(`the LUNA Builder SDK is not installed. Run npm install in addon/yazata-meter, or clone it to ${join(here, 'luna-builder-sdk')}`);
+}
 
 const require = createRequire(import.meta.url);
 const sdk = require(sdkEntry);

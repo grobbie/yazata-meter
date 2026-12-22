@@ -14,13 +14,20 @@
  * is expected to agree with that rather than with -18: the Add-On meters what leaves the master.
  */
 
+import { existsSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { engineTree, Luna } from './luna-connect.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const cli = join(here, 'luna-builder-sdk', 'plugins', 'ua-luna-builder', 'sdk', 'cli.js');
+// The SDK's CLI, from the Add-On's dev dependency or from a clone beside these tools.
+const cliCandidates = [
+  join(here, '..', 'addon', 'yazata-meter', 'node_modules', '@uaudio', 'luna-builder-sdk', 'plugins', 'ua-luna-builder', 'sdk', 'cli.js'),
+  join(here, 'luna-builder-sdk', 'plugins', 'ua-luna-builder', 'sdk', 'cli.js'),
+];
+const cli = cliCandidates.find((candidate) => existsSync(candidate));
+if (!cli) throw new Error('the LUNA Builder SDK CLI is not installed: run npm install in addon/yazata-meter');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const median = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : Number.NaN);
 

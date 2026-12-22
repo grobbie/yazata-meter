@@ -1,0 +1,87 @@
+# Builds the Add-On and publishes it as a GitHub release.
+#
+# The release is what the marketplace downloads: a tarball of the source at the tag, and every
+# `.lunaaddon` attached to it. So tagging is the whole publishing act here — write the notes, tag the
+# version, push the tag.
+#
+# The notes come from `docs/release-notes-<version>.md`, so the text that a UA maintainer reads is
+# reviewed in the repository rather than typed into a web form.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install
+        working-directory: addon/yazata-meter
+        run: npm ci
+
+      - name: Core — test and lint
+        working-directory: core
+        run: |
+          cargo test
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Build the wasm core and the page
+        working-directory: addon/yazata-meter
+        run: |
+          npm run build:core
+          npm run build
+
+      - name: Page — test
+        working-directory: addon/yazata-meter
+        run: npm test
+
+      # The SDK's own global is what the page loads, and the manifest names an icon and a screenshot;
+      # all three are committed, so the release build needs no browser.
+      - name: Pack
+        run: ./tools/pack-release.sh
+
+      - name: Verify the manifest the marketplace will read
+        run: |
+          python3 - <<'PY'
+          import json, zipfile, sys
+          with zipfile.ZipFile('yazata-meter.lunaaddon') as archive:
+              manifest = json.loads(archive.read('yazata-meter/manifest.json'))
+              names = set(archive.namelist())
+          required = ['title', 'id', 'version', 'html', 'width', 'height', 'icon']
+          missing = [key for key in required if key not in manifest]
+          if missing:
+              sys.exit(f'manifest is missing {missing}')
+          for key in ('html', 'icon', 'screenshot'):
+              if key in manifest and f"yazata-meter/{manifest[key]}" not in names:
+                  sys.exit(f'the manifest names {key}={manifest[key]!r}, which is not in the archive')
+          print(f"{manifest['id']} {manifest['version']} by {manifest.get('manufacturer')}")
+          PY
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          notes="docs/release-notes-${version}.md"
+          if [ ! -f "$notes" ]; then
+            echo "no $notes: write the release notes for this version, commit them, and re-tag"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" yazata-meter.lunaaddon \
+            --title "Yazata's Meter ${version}" \
+            --notes-file "$notes"

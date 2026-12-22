@@ -1,9 +1,9 @@
 [package]
 name = "yazata-meter-core"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.74"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 description = "DSP core for the Yazata's Meter LUNA Add-On: VU ballistics, VU scale mapping and ITU-R BS.1770 true-peak estimation."
 
 [lib]

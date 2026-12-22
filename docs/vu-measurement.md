@@ -10,14 +10,28 @@ Add-On's needle on anything but a sine.
     meter.level   "Current level per stream"   -> drives the VU needle
     meter.peak    "Held peak per stream"       -> drives the LED ladder and the readout
 
-Neither is an RMS/average value. Measured with `tools/probe-levels.mjs` on a 1 kHz sine at
--18 dBFS RMS (sample peak -15.0 dBFS), master chain in place:
+Neither is an RMS/average value.
 
-    level   -13.90 dBFS      (1.1 dB above the sine's peak)
-    peak    held, not moving during a steady tone
+## The square-wave test (which settled it)
 
-An RMS meter would have read about -16.9 dBFS. It read -13.90, so `level` is peak-like, and the
-master chain was adding about +1.1 dB.
+Two reference files at -18.00 dBFS RMS, each solo'd, master chain in place, measured with
+`tools/probe-levels.mjs`:
+
+    file                file peak   file RMS   meter.level   meter.peak
+    1 kHz sine          -14.99      -18.00     -13.90        -13.89
+    1 kHz square        -18.00      -18.00     -10.55        -10.39
+
+- `level` and `peak` agree on steady signals, so `level` is peak-like, not RMS. `peak` is documented
+  as the held sample peak, and it reads -13.89 for a sine whose file peaks at -14.99, so the chain's
+  level gain is +1.1 dB. An RMS `level` would then have read -18.0 + 1.1 = -16.9, not -13.90.
+- The square reads 7.6 dB above its own sample peak on *both* meters. That is the master chain, not
+  the meter: a square is a train of sharp edges and the band-limited, saturating console/tape chain
+  rings on them. The peak meter is reporting a real peak; the chain created it.
+- Therefore the needle is a VU movement fed by a peak detector: +3.01 dB on a sine by construction
+  (crest factor), more on a kick, plus any master-bus gain a track meter does not see.
+
+Note: bypassing the master chain did not change the sine reading (-13.90 before and after), so the
+bypass likely did not engage; the deduction does not depend on it.
 
 ## The consequence
 

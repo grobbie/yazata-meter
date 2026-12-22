@@ -303,8 +303,8 @@ impl Plugin for YazataMeter {
 
 impl YazataMeter {
     fn publish_reset(&self) {
-        for channel in 0..METERED_CHANNELS {
-            self.shared.vu_db[channel].store(-120.0, Ordering::Relaxed);
+        for slot in self.shared.vu_db.iter() {
+            slot.store(-120.0, Ordering::Relaxed);
         }
         self.shared.rms_db.store(-120.0, Ordering::Relaxed);
         self.shared.peak_db.store(-120.0, Ordering::Relaxed);

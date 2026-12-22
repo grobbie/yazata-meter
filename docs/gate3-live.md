@@ -1,11 +1,8 @@
 # Gate 3 — the Add-On running against the real engine
 
-Status: **partly passed, with one link that cannot be checked outside LUNA.** The install works,
-the panel agrees with the engine it meters to 0.00 dB, and the true-peak measurement is verified on
-a render the engine itself produced. The one step left needs a click inside LUNA, for a reason that
-is a property of the platform rather than of this code.
-
-LUNA 3.1.3 (build 4723), macOS 27.0.1, arm64. The session under test is `Untitled`
+Status: **passed.** The install works, the panel agrees with the engine it meters to 0.00 dB, the
+true-peak scan runs inside LUNA and agrees with an independent measurement of the same render to
+0.01 dB, and the cost is measured. The session under test is `Untitled`
 (`0d54044c954e440f9f2000552ab100d5`), 44.1 kHz.
 
 ## The install
@@ -40,7 +37,7 @@ the meter measures what leaves the bus. The Add-On is metering the master, not t
 Also confirmed in the same run: the session is 44.1 kHz, so the core oversamples on the true-peak
 path there (as it should; oversampling is skipped only at 192 kHz and above).
 
-## The true-peak measurement, on the engine's own render
+## The true-peak measurement, on the engine's own render — and inside LUNA
 
 The page's final step cannot run outside LUNA (see below), but everything either side of it can, and
 `tools/gate3-scan-measure.mjs` checks it with the Add-On's own reader and core:
@@ -53,6 +50,31 @@ The page's final step cannot run outside LUNA (see below), but everything either
 
 So the pipeline render → parse → oversampled true peak is verified on real engine output, against an
 independent implementation, and the invariant holds (true peak above sample peak).
+
+**Then pressed `SCAN TRUE PK` in LUNA itself**, which reported:
+
+    true peak -4.77 dBTP over 18s of 2ch 44 kHz
+
+That is the same render measured twice by two different routes — the file read by this repo's tooling
+and the file read by the page inside LUNA — and they agree to 0.01 dB. It closes the whole chain:
+`bounceMain` → `serveMediaFile` → the page's XMLHttpRequest of a `ua-content://` URL → the WAV reader
+→ the wasm core → the TP readout. It also settles a long-standing unknown from the design phase:
+**WebAssembly instantiates and runs inside LUNA's WebKit view**, not merely under Node.
+
+## What it costs LUNA
+
+`tools/gate3-cost.mjs` samples the WebKit helper processes with the transport stopped and then while
+a tone plays, window left as the user has it. The Add-On's own web content process:
+
+    transport stopped   webcontent (pid 5511, the Add-On window)   0.3% mean CPU
+    transport playing   webcontent (pid 5511)                      5.8% mean, 7.0% peak
+                        GPU process                                0.3% mean, 0.9% peak
+
+Around 5.5% of one core while metering, and essentially nothing on the GPU — which is the
+transform-only needle and the changed-LEDs-only ladder doing their job (`docs/DRAWING.md`'s point).
+The whole-WebKit difference between the phases is 9.3%, but that is an **upper bound** on this
+panel's cost and not an isolation of it: LUNA's own meters draw during playback as well. Isolating
+it properly needs the window closed for the idle phase, which is the user's window to close.
 
 ## What the checks found — and what the code now does about it
 
@@ -85,12 +107,12 @@ clamped to the same range as the display so the two can never disagree. And the 
 
 ## Not yet verified
 
-* The page's fetch and decode of a served render **inside LUNA** — needs `SCAN TRUE PK` pressed in
-  the Add-On's own window.
-* The cost in LUNA's web view while metering (`com.apple.WebKit.GPU` process, frame counts), which
-  `docs/DRAWING.md` says to measure in LUNA rather than in a browser.
 * The clip indication on a track that actually overloads, and the TP readout against a known
   full-scale render.
+* The cost isolated from LUNA's own meter drawing (needs the window closed for the idle phase).
+* Whether the readout should survive a page reload. It deliberately does not: a true-peak number
+  belongs to the render it was measured from, and restoring it after the mix has changed would
+  present a stale measurement as current.
 
 ## One thing left in the user's session
 

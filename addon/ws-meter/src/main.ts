@@ -61,6 +61,11 @@ async function main(): Promise<void> {
   calibrationInput.min = String(load.core.minCalibrationDbfs);
   calibrationInput.max = String(load.core.maxCalibrationDbfs);
 
+  // The readout's unit follows the mode: a live sample peak is dBFS, a measured true peak is
+  // dBTP. The two are never the same number and must never be labelled the same.
+  const readoutUnit = (): 'dBFS' | 'dBTP' =>
+    model.displayMode === 'truepeak' && model.hasTruePeak ? 'dBTP' : 'dBFS';
+
   // The first render must not be swallowed by the throttle: an idle panel would show its
   // unlit-segment ghost instead of an empty display.
   let lastReadoutAt = Number.NEGATIVE_INFINITY;
@@ -79,7 +84,7 @@ async function main(): Promise<void> {
     const now = performance.now();
     if (now - lastReadoutAt >= READOUT_MIN_INTERVAL_MS) {
       lastReadoutAt = now;
-      display.setValue(model.displayDbfs);
+      display.setValue(model.displayDbfs, readoutUnit());
     }
   };
 
@@ -104,7 +109,7 @@ async function main(): Promise<void> {
   const showMode = (mode: 'peak' | 'truepeak'): void => {
     model.setMode(mode);
     paintMode();
-    display.setValue(model.displayDbfs);
+    display.setValue(model.displayDbfs, readoutUnit());
     render(model.idle());
   };
 
@@ -123,7 +128,7 @@ async function main(): Promise<void> {
 
   $('reset').addEventListener('click', () => {
     model.reset();
-    display.setValue(Number.NEGATIVE_INFINITY);
+    display.setValue(Number.NEGATIVE_INFINITY, readoutUnit());
     ladder.setLevel(Number.NEGATIVE_INFINITY);
     for (const face of faces) face.setClip(false);
     paintMode();
@@ -161,7 +166,7 @@ async function main(): Promise<void> {
         });
         model.setTruePeak(scan.dbtp);
         paintMode();
-        display.setValue(model.displayDbfs);
+        display.setValue(model.displayDbfs, readoutUnit());
         render(model.idle());
         const oversampled = scan.oversampled ? '' : ' (no oversampling needed at this rate)';
         status.textContent =

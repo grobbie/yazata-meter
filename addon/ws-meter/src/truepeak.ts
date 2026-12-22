@@ -24,8 +24,24 @@ import { decodeWav, type DecodedAudio } from './wav';
 /** Frames per block handed to the core. Comfortably inside the core's transfer buffer. */
 const BLOCK_FRAMES = 8192;
 
-/** The render is written here, under the session package, and overwritten by every scan. */
-export const SCAN_DIRECTORY = 'ws-meter';
+/**
+ * Where the scan render is written.
+ *
+ * The system temp directory, keyed by session, for a reason that took measuring to learn: an
+ * Add-On can *write* a render but the SDK has no way to delete a file, so anything written into
+ * the user's session package would linger there — and would also sync, if the session lives in
+ * iCloud Drive, which this one does. A scratch file in `/tmp` is overwritten by the next scan and
+ * reaped by the OS. The file name is stable per session, so scans cannot accumulate.
+ *
+ * The session package is the fallback, because an engine that will not write outside the package
+ * would otherwise leave the feature broken; on a platform whose temp directory is not `/tmp` the
+ * fallback is what runs.
+ */
+export function primaryScanPath(sessionUid: string): string {
+  const key = sessionUid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16) || 'session';
+  return `/tmp/wsm-truepeak-scan-${key}.wav`;
+}
+
 export const SCAN_FILE_NAME = 'wsm-truepeak-scan.wav';
 
 export type ScanStage = 'rendering' | 'reading' | 'measuring' | 'done';
@@ -93,37 +109,40 @@ export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeak
   const report = (progress: ScanProgress): void => onProgress?.(progress);
 
   const packagePath = session.sessionPackagePath.value;
-  if (!packagePath) {
-    throw new Error('this session has no package folder to write a scan into yet');
-  }
 
   report({ stage: 'rendering', detail: 'bouncing the main bus' });
-  // The subfolder keeps the Add-On's file out of the package root; if LUNA will not create it,
-  // the root is the fallback rather than a failed scan.
-  const inFolder = `${packagePath}/${SCAN_DIRECTORY}/${SCAN_FILE_NAME}`;
-  const inRoot = `${packagePath}/${SCAN_FILE_NAME}`;
-  let file: string;
-  let render: Luna.Render;
-  try {
-    const bounced = await session.bounceMain({ outputPath: inFolder, name: 'WS Meter true peak scan' });
-    render = bounced.render;
-    file = bounced.file;
-  } catch {
-    const bounced = await session.bounceMain({ outputPath: inRoot, name: 'WS Meter true peak scan' });
-    render = bounced.render;
-    file = bounced.file;
-  }
 
-  try {
-    await render.done();
-  } finally {
-    // The render node is only a job record; the file is what the scan needs. Remove the record so
-    // LUNA's render list does not fill with scans.
-    await render.delete().catch(() => undefined);
+  // Render, then *prove* the render is readable by asking the engine to serve it. A render can
+  // report itself finished while no file exists — it does that when the output directory is
+  // missing — so "done() resolved" is not evidence. Only a served URL is.
+  const candidates: string[] = [primaryScanPath(session.uid)];
+  if (packagePath) candidates.push(`${packagePath}/${SCAN_FILE_NAME}`);
+
+  let file: string | undefined;
+  let url: string | undefined;
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      const bounced = await session.bounceMain({ outputPath: candidate, name: 'WS Meter true peak scan' });
+      try {
+        await bounced.render.done();
+      } finally {
+        // The render node is only a job record; the file is what the scan needs.
+        await bounced.render.delete().catch(() => undefined);
+      }
+      url = await luna.gui.serveMediaFile(addOnId, candidate);
+      file = candidate;
+      break;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (!file || !url) {
+    const detail = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new Error(`the main bus could not be rendered for a true-peak scan (${detail})`);
   }
 
   report({ stage: 'reading', detail: 'reading the render' });
-  const url = await luna.gui.serveMediaFile(addOnId, file);
   const audio = decodeWav(await readArrayBuffer(url));
 
   if (audio.channels > 8) {

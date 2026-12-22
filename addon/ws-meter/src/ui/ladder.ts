@@ -100,8 +100,12 @@ const CELL = { width: 30, height: 56, gap: 7, stroke: 6 };
 
 export interface SevenSegDisplay {
   element: SVGSVGElement;
-  /** Show a level in dBFS as `-18.4` / ` 6.0`; a non-finite value shows dashes. */
-  setValue(dbfs: number): void;
+  /**
+   * Show a level as `-18.4` / ` 6.0`; a non-finite value shows dashes. `unit` names what the
+   * number is — dBFS for the live peak, dBTP for a measured true peak — and is used for the
+   * accessibility label, because the two must never be confused.
+   */
+  setValue(dbfs: number, unit?: 'dBFS' | 'dBTP'): void;
 }
 
 /** Formats a level into exactly four glyph slots: sign, tens, units+dot, tenths. */
@@ -113,6 +117,19 @@ export function formatReadout(dbfs: number): string {
   const [whole = '0', tenths = '0'] = magnitude.split('.');
   const padded = whole.padStart(2, ' ');
   return `${sign}${padded[0] ?? ' '}${padded[1] ?? '0'}${tenths}`;
+}
+
+/**
+ * The same reading as text with the decimal point in it: `-16.6`, not the four glyph slots
+ * `-166` that draw the display. This is what goes in the accessibility label and the data
+ * attribute, because those are read as numbers by people and by anything checking the panel.
+ *
+ * Clamped to the same range as [`formatReadout`] on purpose: the label must say what the display
+ * shows, not what the raw number was.
+ */
+export function formatSpoken(dbfs: number): string {
+  if (!Number.isFinite(dbfs)) return '';
+  return Math.max(-99.9, Math.min(99.9, dbfs)).toFixed(1);
 }
 
 export function createSevenSegDisplay(cells = 4): SevenSegDisplay {
@@ -171,7 +188,7 @@ export function createSevenSegDisplay(cells = 4): SevenSegDisplay {
 
   return {
     element,
-    setValue(dbfs: number): void {
+    setValue(dbfs: number, unit: 'dBFS' | 'dBTP' = 'dBFS'): void {
       const text = formatReadout(dbfs);
       if (text === lastText) return; // a rewrite that changes nothing can still repaint
       lastText = text;
@@ -188,6 +205,15 @@ export function createSevenSegDisplay(cells = 4): SevenSegDisplay {
       // The point is shown for the last cell's decimal: "-18.4" carries it, "-18 " does not.
       const showsPoint = /\d$/.test(text) && text.length === 4;
       dotElement?.classList.toggle('on', showsPoint);
+
+      // The value also goes on the SVG as an accessibility label: a screen reader gets the
+      // number and its unit, and so does anything checking the panel against the engine. Note
+      // `text` is glyph slots (the point is a separate element), so a number is formatted here
+      // rather than reusing it — "-16.6" must not be published as "-166".
+      const spoken = formatSpoken(dbfs);
+      element.setAttribute('aria-label', spoken ? `Held peak ${spoken} ${unit}` : 'Held peak: none');
+      element.dataset.value = spoken;
+      element.dataset.unit = unit;
     },
   };
 }

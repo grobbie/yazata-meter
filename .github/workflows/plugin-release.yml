@@ -1,18 +1,19 @@
-# Builds the VST3/CLAP plugin for macOS (universal), Linux (x86_64, aarch64) and Windows (x64,
-# arm64), and attaches the packages to the GitHub release on a version tag.
+# Builds the VST3/CLAP plugin for Linux (x86_64, aarch64) and Windows (x64, arm64), runs the
+# plugin's tests, and attaches the packages to the GitHub release on a version tag.
 #
 # The Add-On release (release.yml) creates the release itself; these jobs run in parallel and wait
 # for it (tools/attach-release.sh). On workflow_dispatch the packages are uploaded as workflow
 # artefacts only.
 #
-# macOS:   tools/sign-and-package.sh -> unsigned .pkg (signed if Developer ID certs are in the
-#          keychain) + macOS zip, via the nice-plug bundler (universal).
+# macOS is NOT built here: its packages must be signed with a Developer ID and notarised, which
+# needs the certificates in the login keychain. Build and upload them from a Mac with
+# tools/sign-and-package.sh (pkg + zip).
+#
 # Linux:   cross (Docker) for both architectures; VST3 bundle as Contents/<arch>-linux/*.so.
 # Windows: the MSVC toolchain natively on windows-latest; VST3 as Contents/<arch>-win/*.vst3,
 #          CLAP as a .clap DLL.
 #
-# No secrets are required: without Developer ID certificates the macOS packages are unsigned and
-# the release notes say how users allow them.
+# No secrets are required.
 
 name: Plugin release
 
@@ -28,14 +29,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  macos:
-    runs-on: macos-latest
+  test:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
           components: clippy
 
       - name: Test the plugin crate
@@ -43,30 +43,6 @@ jobs:
         run: |
           cargo test --lib
           cargo clippy --lib -- -D warnings
-
-      - name: Install the bundler
-        run: cargo install cargo-nice-plug --locked
-
-      - name: Build the universal bundles
-        working-directory: vst3
-        run: cargo nice-plug bundle-universal yazata-meter-vst3 --release
-
-      # Also builds dist/Yazata-Meter-<version>-macOS.zip.
-      - name: Package (.pkg and .zip)
-        run: ./tools/sign-and-package.sh
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: |
-            dist/*.pkg
-            dist/*-macOS.zip
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./tools/attach-release.sh dist/*.pkg dist/*-macOS.zip
 
   linux:
     runs-on: ubuntu-latest

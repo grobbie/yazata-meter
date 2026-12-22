@@ -82,10 +82,56 @@ const LADDER_LED_HEIGHT: f32 = 10.0;
 /// The red tip of the needle, as a fraction of its length: the Add-On's 26 units of 141.
 const NEEDLE_TIP_FRACTION: f32 = 26.0 / 141.0;
 
+/// The needle's display glide, seconds. The VU detector already has the instrument's 300 ms
+/// ballistics; this only smooths the *picture* between the host's block-rate updates.
+const NEEDLE_GLIDE_SECONDS: f32 = 0.045;
+/// How fast the LED ladder's columns fall, dB per second (they rise instantly).
+const LADDER_FALL_DB_PER_SECOND: f32 = 48.0;
+
+/// The values the panel actually draws. The audio thread publishes the true readings at its own
+/// block rate — tens of milliseconds per block in a DAW — so drawing them directly makes the
+/// needle step and the ladder flicker. The display glides the needle towards each reading and
+/// lets the ladder fall at a fixed rate. The readout digits stay the raw readings.
+#[derive(Clone, Copy)]
+pub struct Display {
+    pub vu: [f32; 2],
+    /// The LED ladder's per-channel level, dBFS.
+    pub ladder: [f32; 2],
+}
+
+impl Display {
+    /// A display showing the readings exactly, for tests and the first frame.
+    pub fn snap(shared: &Shared) -> Self {
+        Self {
+            vu: [shared.vu(0), shared.vu(1)],
+            ladder: [shared.peak_now(0), shared.peak_now(1)],
+        }
+    }
+
+    /// Advance the display by `dt` seconds towards the shared readings.
+    pub fn follow(&mut self, shared: &Shared, dt: f32) {
+        let dt = dt.clamp(0.001, 0.1);
+        let alpha = 1.0 - (-dt / NEEDLE_GLIDE_SECONDS).exp();
+        for channel in 0..2 {
+            let target = shared.vu(channel);
+            self.vu[channel] += (target - self.vu[channel]) * alpha;
+            let peak = shared.peak_now(channel);
+            if peak >= self.ladder[channel] {
+                self.ladder[channel] = peak;
+            } else {
+                self.ladder[channel] =
+                    (self.ladder[channel] - LADDER_FALL_DB_PER_SECOND * dt).max(peak);
+            }
+        }
+    }
+}
+
 pub struct MeterGui {
     open: Option<Open>,
     params: Arc<MeterParams>,
     shared: Arc<Shared>,
+    /// The smoothed picture of the readings; see [`Display`].
+    display: Display,
     /// Was the primary button down on the panel last frame? Used to act once on the press.
     pointer_was_down: bool,
 }
@@ -113,7 +159,13 @@ pub fn create(params: Arc<MeterParams>, shared: Arc<Shared>) -> Option<EguiEdito
         editor_state,
         repaint_notifier,
         EguiNiceSettings::new(),
-        MeterGui { open: None, params, shared, pointer_was_down: false },
+        MeterGui {
+            open: None,
+            display: Display::snap(&shared),
+            params,
+            shared,
+            pointer_was_down: false,
+        },
     )
 }
 
@@ -164,7 +216,8 @@ impl NiceEguiApp for MeterGui {
         } else {
             None
         };
-        let action = draw(&painter, response.rect, &self.shared, calibration, mode, click);
+        self.display.follow(&self.shared, ui.input(|i| i.stable_dt));
+        let action = draw(&painter, response.rect, &self.shared, &self.display, calibration, mode, click);
 
         match action {
             Action::None => {}
@@ -228,6 +281,7 @@ pub fn draw(
     painter: &Painter,
     rect: Rect,
     shared: &Shared,
+    display: &Display,
     calibration: f32,
     mode: i32,
     click: Option<Pos2>,
@@ -246,7 +300,7 @@ pub fn draw(
     // ---- the two VU movements -------------------------------------------------------------
     for (channel, x) in [16.0_f32, 256.0].into_iter().enumerate() {
         let label = if channel == 0 { "L" } else { "R" };
-        draw_face(painter, bar(x, 16.0, 232.0, 250.0), scale, shared.vu(channel), over, label);
+        draw_face(painter, bar(x, 16.0, 232.0, 250.0), scale, display.vu[channel], over, label);
     }
 
     // ---- peak ladder: two columns, L and R, showing the live peak per block (the hold is only
@@ -255,7 +309,7 @@ pub fn draw(
     for (channel, x) in [506.0_f32, 531.0].into_iter().enumerate() {
         for (index, threshold) in LED_THRESHOLDS_DBFS.iter().enumerate() {
             let centre = LADDER_BOTTOM_Y - index as f32 * LADDER_PITCH;
-            let lit = shared.peak_now(channel) >= *threshold;
+            let lit = display.ladder[channel] >= *threshold;
             let colour = if *threshold >= 0.0 { RED } else if *threshold >= -9.0 { AMBER } else { GREEN };
             let lit_colour = if over && *threshold >= 0.0 { Color32::from_rgb(255, 90, 80) } else { colour };
             let colour = if lit { lit_colour } else { darken(colour) };
@@ -695,7 +749,7 @@ mod tests {
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
         let mut output = ctx.run_ui(input, |ui| {
             let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
-            draw(&painter, response.rect, shared, -18.0, mode, None);
+            draw(&painter, response.rect, shared, &Display::snap(shared), -18.0, mode, None);
         });
         output.textures_delta.clear();
         let mut texts = Vec::new();
@@ -727,7 +781,7 @@ mod tests {
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
         let mut output = ctx.run_ui(input, |ui| {
             let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
-            draw(&painter, response.rect, &shared, -18.0, mode, None);
+            draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, mode, None);
         });
         // Headless: nothing consumes the font atlas updates, and epaint panics if they are dropped.
         output.textures_delta.clear();
@@ -776,7 +830,7 @@ mod tests {
             input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
             let mut output = ctx.run_ui(input, |ui| {
                 let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
-                draw(&painter, response.rect, &shared, -18.0, MODE_VU, None);
+                draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, MODE_VU, None);
             });
             output.textures_delta.clear();
             output
@@ -833,7 +887,7 @@ mod tests {
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
         let mut output = ctx.run_ui(input, |ui| {
             let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
-            draw(&painter, response.rect, &shared, -18.0, mode, None);
+            draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, mode, None);
         });
         output.textures_delta.clear();
         output
@@ -875,7 +929,7 @@ mod tests {
         let mut result = Action::None;
         let mut output = ctx.run_ui(input, |ui| {
             let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
-            result = draw(&painter, response.rect, &shared, -18.0, MODE_VU, click);
+            result = draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, MODE_VU, click);
         });
         output.textures_delta.clear();
         result
@@ -912,7 +966,7 @@ mod tests {
                 } else {
                     None
                 };
-                result = draw(&painter, response.rect, &shared, -18.0, MODE_VU, click);
+                result = draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, MODE_VU, click);
             });
             output.textures_delta.clear();
             result
@@ -954,6 +1008,30 @@ mod tests {
     }
 
     #[test]
+    fn the_display_glides_the_needle_and_falls_the_ladder_smoothly() {
+        let shared = Shared::default();
+        shared.vu_db[0].store(0.0, Ordering::Relaxed);
+        shared.peak_now_db[0].store(0.0, Ordering::Relaxed);
+        let mut display = Display { vu: [-20.0, -20.0], ladder: [-20.0, -20.0] };
+        display.follow(&shared, 0.016);
+        assert!(display.vu[0] > -20.0 && display.vu[0] < 0.0, "needle glides to {}", display.vu[0]);
+        assert_eq!(display.ladder[0], 0.0, "the ladder rises at once");
+        // A silent block: the ladder falls at the fixed rate, not straight to silence.
+        shared.peak_now_db[0].store(-120.0, Ordering::Relaxed);
+        display.follow(&shared, 0.016);
+        assert!(
+            display.ladder[0] < 0.0 && display.ladder[0] > -2.0,
+            "ladder fell to {}",
+            display.ladder[0]
+        );
+        // And the needle keeps settling without overshooting.
+        for _ in 0..10 {
+            display.follow(&shared, 0.016);
+        }
+        assert!(display.vu[0] > -20.0 && display.vu[0] < 0.5, "{}", display.vu[0]);
+    }
+
+    #[test]
     fn the_faces_have_channel_labels_the_signature_and_red_upper_numerals() {
         let texts = texts_of(&Shared::default(), MODE_VU);
         let count = |needle: &str| texts.iter().filter(|(t, _)| t == needle).count();
@@ -984,7 +1062,7 @@ mod tests {
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
         let mut output = ctx.run_ui(input, |ui| {
             let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
-            draw(&painter, response.rect, &shared, -18.0, MODE_VU, None);
+            draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, MODE_VU, None);
         });
         output.textures_delta.clear();
 
@@ -1030,7 +1108,7 @@ mod tests {
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
         let mut output = ctx.run_ui(input, |ui| {
             let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
-            draw(&painter, response.rect, &shared, -18.0, MODE_VU, None);
+            draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, MODE_VU, None);
         });
         output.textures_delta.clear();
         let mut texts: Vec<(String, Option<Color32>)> = Vec::new();

@@ -1,0 +1,140 @@
+//! The ABI the page actually calls, exercised from the host.
+//!
+//! These tests are the contract between `core/` and `addon/ws-meter/src/core/wasm.ts`: if they
+//! pass, the shim's assumptions about the exported surface hold in the wasm build too, because
+//! the wasm target compiles the same `extern "C"` functions.
+
+use ws_meter_core::ffi::*;
+use ws_meter_core::MAX_CHANNELS;
+
+/// Interleaved stereo sine.
+fn stereo_sine(frames: usize, amplitude: f32, fnorm: f32, phase: f32) -> Vec<f32> {
+    let mut out = Vec::with_capacity(frames * 2);
+    for n in 0..frames {
+        let value = amplitude * (2.0 * std::f32::consts::PI * fnorm * n as f32 + phase).sin();
+        out.push(value);
+        out.push(value);
+    }
+    out
+}
+
+#[test]
+fn abi_reports_itself() {
+    assert_eq!(wsm_abi_version(), 1);
+    assert_eq!(wsm_max_channels(), MAX_CHANNELS as u32);
+}
+
+#[test]
+fn transfer_buffer_round_trips_and_refuses_absurd_requests() {
+    let bytes = 4096u32;
+    let ptr = wsm_buf_alloc(bytes);
+    assert!(!ptr.is_null());
+    assert_eq!(ptr as usize % 4, 0, "transfer buffer must be f32-aligned");
+    // SAFETY: `ptr` came from wsm_buf_alloc with this length, and stays inside linear memory.
+    unsafe {
+        std::ptr::write_bytes(ptr, 0, bytes as usize);
+        wsm_buf_free(ptr, bytes);
+    }
+    assert!(wsm_buf_alloc(0).is_null());
+    assert!(wsm_buf_alloc(u32::MAX).is_null());
+    // Freeing null is a no-op, not a crash.
+    unsafe { wsm_buf_free(std::ptr::null_mut(), 0) };
+}
+
+#[test]
+fn true_peak_handle_end_to_end() {
+    let frames = 2048usize;
+    let buffer = stereo_sine(frames, 1.0, 0.25, std::f32::consts::FRAC_PI_4);
+    let bytes = (buffer.len() * std::mem::size_of::<f32>()) as u32;
+    let ptr = wsm_buf_alloc(bytes);
+    assert!(!ptr.is_null());
+    // SAFETY: destination is a fresh buffer of exactly this size.
+    unsafe { std::ptr::copy_nonoverlapping(buffer.as_ptr(), ptr as *mut f32, buffer.len()) };
+
+    let meter = wsm_true_peak_new(2, 44_100);
+    assert!(!meter.is_null());
+    // SAFETY: live handle, buffer allocated above at exactly `bytes`.
+    let dbtp = unsafe { wsm_true_peak_add(meter, ptr as *const f32, frames as u32, bytes) };
+    let sample_peak = unsafe { wsm_true_peak_sample_dbfs(meter) };
+    let oversampled = unsafe { wsm_true_peak_oversampled(meter) };
+    assert_eq!(oversampled, 1);
+    assert!((dbtp - 0.0).abs() < 0.05, "true peak {dbtp} dBTP");
+    assert!(sample_peak < -2.9, "sample peak {sample_peak} dBFS");
+    unsafe {
+        wsm_true_peak_free(meter);
+        wsm_buf_free(ptr, bytes);
+    }
+}
+
+#[test]
+fn handles_reject_nulls_instead_of_panicking() {
+    // SAFETY: every pointer here is null, which each entry point is documented to tolerate.
+    unsafe {
+        assert_eq!(wsm_true_peak_dbtp(std::ptr::null()), f32::NEG_INFINITY);
+        assert_eq!(wsm_true_peak_sample_dbfs(std::ptr::null()), f32::NEG_INFINITY);
+        assert_eq!(wsm_true_peak_oversampled(std::ptr::null()), 0);
+        assert_eq!(wsm_vu_step(std::ptr::null_mut(), 0, 1.0), 0.0);
+        assert_eq!(wsm_vu_dbfs(std::ptr::null(), 0), f32::NEG_INFINITY);
+        wsm_true_peak_free(std::ptr::null_mut());
+        wsm_vu_free(std::ptr::null_mut());
+        wsm_vu_reset(std::ptr::null_mut());
+        wsm_buf_free(std::ptr::null_mut(), 0);
+        assert_eq!(
+            wsm_true_peak_add(std::ptr::null_mut(), std::ptr::null(), 1, 0),
+            f32::NEG_INFINITY
+        );
+    }
+}
+
+#[test]
+fn a_bounded_block_never_reads_past_its_declared_length() {
+    let frames = 1024usize;
+    let buffer = stereo_sine(frames, 1.0, 0.25, 0.0);
+    let bytes = (buffer.len() * std::mem::size_of::<f32>()) as u32;
+    let ptr = wsm_buf_alloc(bytes);
+    // SAFETY: destination is a fresh buffer of exactly this size.
+    unsafe { std::ptr::copy_nonoverlapping(buffer.as_ptr(), ptr as *mut f32, buffer.len()) };
+    let meter = wsm_true_peak_new(2, 48_000);
+    // Claim many more frames than the buffer holds: the core must clamp to `bytes`, not read on.
+    // SAFETY: live handle, and the declared length is what bounds the read.
+    let dbtp = unsafe { wsm_true_peak_add(meter, ptr as *const f32, u32::MAX, bytes) };
+    assert!(dbtp.is_finite(), "clamped read gave {dbtp}");
+    unsafe {
+        wsm_true_peak_free(meter);
+        wsm_buf_free(ptr, bytes);
+    }
+}
+
+#[test]
+fn vu_handle_steps_and_resets() {
+    let vu = wsm_vu_new(2, 1000.0 / 30.0);
+    assert!(!vu.is_null());
+    let mut reading = 0.0;
+    // SAFETY: live handle.
+    unsafe {
+        for _ in 0..9 {
+            reading = wsm_vu_step(vu, 0, 1.0);
+        }
+    }
+    assert!((reading - 0.99).abs() < 0.01, "9 steps gave {reading}");
+    // SAFETY: live handle.
+    unsafe {
+        wsm_vu_reset(vu);
+        assert_eq!(wsm_vu_dbfs(vu, 0), ws_meter_core::scale::linear_to_dbfs(0.0));
+        // An out-of-range channel is a floor reading, not a panic.
+        assert_eq!(wsm_vu_dbfs(vu, 999), f32::NEG_INFINITY);
+        wsm_vu_free(vu);
+    }
+}
+
+#[test]
+fn scalars_match_the_library() {
+    assert_eq!(wsm_clamp_calibration_dbfs(-30.0), -22.0);
+    assert_eq!(wsm_clamp_calibration_dbfs(f32::NAN), -18.0);
+    assert!((wsm_linear_to_dbfs(0.5) + 6.0206).abs() < 0.001);
+    assert!((wsm_needle_deg(0.0) - 18.0).abs() < 0.001);
+    assert!((wsm_deflection(0.0) - 0.70).abs() < 0.0001);
+    assert!((wsm_vu_db(-18.0, -18.0)).abs() < 0.0001);
+    assert_eq!(wsm_oversampling_factor(48_000), 4);
+    assert_eq!(wsm_oversampling_factor(192_000), 1);
+}

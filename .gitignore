@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.lunaaddon
+tools/luna-builder-sdk/
+.DS_Store
+core/target/

@@ -1,0 +1,29 @@
+{
+  "rate": 48000,
+  "files": [
+    {
+      "path": "tools/reference/fs4-phase45.wav",
+      "describe": "fs/4 sine, 45 deg off the grid: sample peak -4.95 dBFS, true peak = amplitude",
+      "fnorm": 0.25,
+      "analytic_dbtp": -1.938200260161128,
+      "sample_peak_dbfs": -4.948500216701305,
+      "ffmpeg_dbtp": -1.3
+    },
+    {
+      "path": "tools/reference/near-nyquist-045.wav",
+      "describe": "0.45 of the rate: the Annex's worst case for a 4x estimate",
+      "fnorm": 0.45,
+      "analytic_dbtp": -0.9151498112135024,
+      "sample_peak_dbfs": -0.9151498112135024,
+      "ffmpeg_dbtp": -0.9
+    },
+    {
+      "path": "tools/reference/mid-0.15.wav",
+      "describe": "0.15 of the rate, a case every estimator should agree on",
+      "fnorm": 0.15,
+      "analytic_dbtp": -3.0980391997148637,
+      "sample_peak_dbfs": -3.0989099232132156,
+      "ffmpeg_dbtp": -2.5
+    }
+  ]
+}

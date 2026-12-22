@@ -1,0 +1,18 @@
+[package]
+name = "ws-meter-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+license = "MIT OR Apache-2.0"
+description = "DSP core for the WS Meter LUNA Add-On: VU ballistics, VU scale mapping and ITU-R BS.1770 true-peak estimation."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The wasm artifact is loaded by a web page; prefer size and determinism.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -31,6 +31,14 @@ pub const MODE_RMS: i32 = 2;
 pub const MODE_TP: i32 = 3;
 
 const BG: Color32 = Color32::from_rgb(24, 24, 28);
+/// The panel's own background: a dark anodised version of the frame's sheen — lightest at the
+/// top, the same slight step at 0.45–0.55, darkest at the bottom.
+const PANEL_STOPS: [(f32, Color32); 4] = [
+    (0.0, Color32::from_rgb(0x26, 0x26, 0x2d)),
+    (0.45, Color32::from_rgb(0x1f, 0x1f, 0x26)),
+    (0.55, Color32::from_rgb(0x19, 0x19, 0x20)),
+    (1.0, Color32::from_rgb(0x0f, 0x0f, 0x13)),
+];
 const CREAM: Color32 = Color32::from_rgb(238, 232, 212);
 const INK: Color32 = Color32::from_rgb(44, 42, 38);
 const RED: Color32 = Color32::from_rgb(196, 42, 34);
@@ -231,6 +239,7 @@ pub fn draw(
     let hit = |button: Rect| click.is_some_and(|pos| button.contains(pos));
 
     painter.rect_filled(rect, CornerRadius::ZERO, BG);
+    rounded_vertical_gradient(painter, rect, 0.0, &PANEL_STOPS);
 
     let over = shared.over();
 
@@ -920,6 +929,10 @@ mod tests {
         let bottom = gradient_at(&CARD_STOPS, 1.0);
         assert!(top.r() > bottom.r() && top.g() > bottom.g() && top.b() > bottom.b());
         assert!(gradient_at(&ALU_STOPS, 0.0).r() > gradient_at(&ALU_STOPS, 1.0).r());
+        let panel_top = gradient_at(&PANEL_STOPS, 0.0);
+        let panel_bottom = gradient_at(&PANEL_STOPS, 1.0);
+        assert!(panel_top.r() > panel_bottom.r() && panel_top.g() > panel_bottom.g());
+        assert!(panel_top.r() < gradient_at(&ALU_STOPS, 1.0).r(), "the panel stays dark");
 
         let shared = Shared::default();
         let ctx = test_ctx();

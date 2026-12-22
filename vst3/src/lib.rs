@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use atomic_float::AtomicF32;
 use nice_plug::prelude::*;
-use nice_plug_egui::EguiEditor;
+use nice_plug_egui::{EguiEditor, RepaintNotifier};
 use parking_lot::Mutex;
 use yazata_meter_core::detector::{RmsDetector, VuDetector};
 use yazata_meter_core::scale;
@@ -170,6 +170,10 @@ pub struct YazataMeter {
     params: Arc<MeterParams>,
     shared: Arc<Shared>,
     metering: Metering,
+    /// Signals the editor that a new block has been metered. The audio thread sets the flag and
+    /// the window loop polls it (every repaint_poll_interval), which is what keeps the picture
+    /// moving in a host that throttles the editor's own repaint requests.
+    repaint: RepaintNotifier,
 }
 
 #[derive(Params)]
@@ -207,6 +211,7 @@ impl Default for YazataMeter {
             params: Arc::new(MeterParams::default()),
             shared: Arc::new(Shared::default()),
             metering: Metering::new(48_000.0, METERED_CHANNELS),
+            repaint: RepaintNotifier::new(),
         }
     }
 }
@@ -243,7 +248,7 @@ impl Plugin for YazataMeter {
     }
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
-        gui::create(self.params.clone(), self.shared.clone())
+        gui::create(self.params.clone(), self.shared.clone(), self.repaint.clone())
     }
 
     fn activate(
@@ -296,6 +301,7 @@ impl Plugin for YazataMeter {
         if peak_db >= 0.0 || self.metering.true_peak.peak_dbtp() >= 0.0 {
             self.shared.over.store(true, Ordering::Relaxed);
         }
+        self.repaint.request_repaint();
 
         ProcessStatus::Normal
     }

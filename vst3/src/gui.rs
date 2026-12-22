@@ -161,13 +161,20 @@ pub enum Action {
     OpenWebsite,
 }
 
-pub fn create(params: Arc<MeterParams>, shared: Arc<Shared>) -> Option<EguiEditor<MeterGui>> {
+pub fn create(
+    params: Arc<MeterParams>,
+    shared: Arc<Shared>,
+    repaint_notifier: RepaintNotifier,
+) -> Option<EguiEditor<MeterGui>> {
     let editor_state = EguiEditorState::from_size(LogicalSize::new(WIDTH, HEIGHT), 1.0);
-    let repaint_notifier = RepaintNotifier::new();
+    // Poll the audio thread's repaint flag often: the default 1/64 s caps a host-throttled editor
+    // at ~64 Hz, and on a 120 Hz display it adds up.
+    let mut settings = EguiNiceSettings::new();
+    settings.repaint_poll_interval = std::time::Duration::from_secs_f64(1.0 / 120.0);
     create_egui_editor(
         editor_state,
         repaint_notifier,
-        EguiNiceSettings::new(),
+        settings,
         MeterGui {
             open: None,
             display: Display::snap(&shared),

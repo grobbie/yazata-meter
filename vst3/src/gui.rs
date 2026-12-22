@@ -204,15 +204,18 @@ pub fn draw(
             colour,
         );
     }
-    // The scale: the labelled levels beside their LEDs.
+    // The scale: the labelled levels beside their LEDs. Monospace, and the zero is padded by one
+    // space so its digit lines up with the digits of the negative numbers (a space and a minus
+    // have the same advance in monospace).
     for label in LADDER_SCALE_DBFS {
         if let Some(index) = LED_THRESHOLDS_DBFS.iter().position(|t| *t == label) {
             let centre = LADDER_BOTTOM_Y - index as f32 * LADDER_PITCH;
+            let text = if label == 0.0 { " 0".to_string() } else { format!("{label:.0}") };
             painter.text(
                 at(558.0, centre),
                 Align2::LEFT_CENTER,
-                format!("{label:.0}"),
-                FontId::proportional(9.0 * scale),
+                text,
+                FontId::monospace(9.0 * scale),
                 Color32::from_rgb(146, 146, 152),
             );
         }
@@ -438,6 +441,19 @@ fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool,
         let radians = deg.to_radians();
         Vec2::new(radians.sin(), -radians.cos())
     };
+
+    // The scale arc: a thin dark line along the outer edge of the scale, from -45° to +45°, as
+    // the Add-On's `.scale-arc` runs at TICK_OUTER. The red band sits just outside it.
+    let arc_points: Vec<Pos2> = (0..=48)
+        .map(|step| {
+            let degrees = -45.0 + 90.0 * step as f32 / 48.0;
+            pivot + angle_at(degrees) * radius
+        })
+        .collect();
+    painter.add(egui::Shape::line(
+        arc_points,
+        Stroke::new(1.2 * scale, Color32::from_rgb(0x2b, 0x2b, 0x2b)),
+    ));
 
     // The red band from 0 to +3 VU.
     let steps = 24;
@@ -808,6 +824,8 @@ mod tests {
         }
         // -3 is on both dials and on the ladder.
         assert_eq!(count("-3"), 3, "the ladder should label -3 as well as the two dials: {texts:?}");
+        // The zero label is padded so its digit aligns with the digits of the negatives.
+        assert_eq!(count(" 0"), 1, "the ladder should carry a space-padded 0 label: {texts:?}");
         assert_eq!(colour_of("YAZATA'S METER"), Some(Some(Color32::WHITE)), "the title is not white");
     }
 }

@@ -63,11 +63,14 @@ const CARD_STOPS: [(f32, Color32); 3] = [
 ];
 /// The light falling on the dial from above: a warm highlight at the top of the face that fades
 /// out by about two-thirds of the way down, as a lamp over a tape-machine meter would throw it.
-const LIGHT_STOPS: [(f32, Color32); 3] = [
-    (0.0, Color32::from_rgba_unmultiplied(255, 250, 232, 110)),
-    (0.35, Color32::from_rgba_unmultiplied(255, 250, 232, 44)),
-    (0.62, Color32::from_rgba_unmultiplied(255, 250, 232, 0)),
-];
+/// (A function, not a const: `from_rgba_unmultiplied` is not const.)
+fn light_stops() -> [(f32, Color32); 3] {
+    [
+        (0.0, Color32::from_rgba_unmultiplied(255, 250, 232, 110)),
+        (0.35, Color32::from_rgba_unmultiplied(255, 250, 232, 44)),
+        (0.62, Color32::from_rgba_unmultiplied(255, 250, 232, 0)),
+    ]
+}
 /// The needle's hub, as on the Add-On's `.hub` / `.hub-inner`.
 const HUB: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1f);
 const HUB_INNER: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4f);
@@ -580,7 +583,7 @@ fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool,
     let dial = frame.shrink2(Vec2::new(10.0 * scale, 14.0 * scale));
     rounded_vertical_gradient(painter, dial, 8.0 * scale, &CARD_STOPS);
     // The light from above, on top of the card, still inside the rounded dial.
-    rounded_vertical_gradient(painter, dial, 8.0 * scale, &LIGHT_STOPS);
+    rounded_vertical_gradient(painter, dial, 8.0 * scale, &light_stops());
     painter.rect_stroke(
         dial,
         CornerRadius::same(8),

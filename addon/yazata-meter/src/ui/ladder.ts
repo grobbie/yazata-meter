@@ -12,7 +12,10 @@ export const LADDER_THRESHOLDS = [-30, -27, -24, -21, -18, -15, -12, -9, -6, -3,
 
 /** Ladder geometry in SVG units. Tall and narrow, so it fills its column without letterboxing. */
 const LADDER_GEOMETRY = { width: 34, height: 300, segmentHeight: 19, gap: 5 };
-const LED_COLOURS = { green: ['#123d1c', '#3ee06a'], amber: ['#3d2c07', '#ffb020'], red: ['#3d0f0c', '#ff3b30'] };
+// Dim and lit colours per LED. The dim values are deliberately close to the panel's own dark grey:
+// an unlit lens should still be visible as a lens, but not read as lit — at the top of a peak
+// ladder a bright-looking red reads as clipping, which is the one thing it must never suggest.
+const LED_COLOURS = { green: ['#0f2a16', '#3ee06a'], amber: ['#2b2007', '#ffb020'], red: ['#2a0b09', '#ff3b30'] };
 
 function colourFor(threshold: number): keyof typeof LED_COLOURS {
   if (threshold >= 0) return 'red';

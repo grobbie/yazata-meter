@@ -32,8 +32,22 @@ const NUMERAL_RADIUS_NEAR = 96;
 const NUMERAL_RADIUS_FAR = 109;
 const RED_BAND_RADIUS = TICK_OUTER + 5;
 const LABEL_POSITION = { x: 30, y: 190 };
-/** Where "VU" is printed, in the space above the top of the scale, as a VU meter has it. */
-const VU_POSITION = { x: 120, y: 54 };
+/**
+ * The maker's signature, in the upper left of the face.
+ *
+ * Not the top centre, which is the obvious place for a maker's name and the wrong one: at 0 VU —
+ * the commonest reading on a calibrated meter — the needle points straight up into exactly that
+ * space. The needle is a straight line from the pivot to a tip at most `NEEDLE_LENGTH` away, so it
+ * can never rise above `PIVOT.y - NEEDLE_LENGTH`; the signature's lowest point is kept above that,
+ * which makes the placement a fact rather than a judgement. `ascender` and `descender` are its
+ * glyph box around the baseline, for the same reason.
+ *
+ * The size is set by the same ceiling, not by taste: Sacramento's ink spans about 1.45em, and the
+ * band between the face's top edge and that ceiling is 34 units, so 22 is the largest size that
+ * fits with margin at both ends. Measured from the rendered text, not assumed from the font's
+ * nominal size — the first attempt at 28 units reached 3.9 units into the needle's reach.
+ */
+const SIGNATURE = { x: 26, y: 40, size: 22, text: 'Yazata', ascender: 20, descender: 12 };
 const NEEDLE_LENGTH = 141;
 const SWEEP_DEG = 90; // -45 .. +45, from the bottom of the scale to the top
 const MIN_DEG = -45;
@@ -63,7 +77,7 @@ export const FACE_GEOMETRY = {
   redBandRadius: RED_BAND_RADIUS,
   needleLength: NEEDLE_LENGTH,
   labelPosition: LABEL_POSITION,
-  vuPosition: VU_POSITION,
+  signature: SIGNATURE,
   sweepDeg: SWEEP_DEG,
   minDeg: MIN_DEG,
   /** A point on the face, so a test can check the drawing rather than a copy of its numbers. */
@@ -159,7 +173,7 @@ export function createVuFace(label: string, core: MeterCore): VuFace {
     ${redBand}
     ${majorTicks}
   </g>
-  <text class="vu-mark" x="${VU_POSITION.x}" y="${VU_POSITION.y}" text-anchor="middle">VU</text>
+  <text class="signature" x="${SIGNATURE.x}" y="${SIGNATURE.y}" font-size="${SIGNATURE.size}">${SIGNATURE.text}</text>
   <text class="face-label" x="${LABEL_POSITION.x}" y="${LABEL_POSITION.y}" text-anchor="start">${label}</text>
   <g class="needle">
     <line class="needle-body" x1="${PIVOT.x}" y1="${PIVOT.y}"

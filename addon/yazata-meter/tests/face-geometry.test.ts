@@ -62,10 +62,25 @@ describe('the VU face geometry', () => {
   });
 
   it('keeps the printed marks inside the frame', () => {
-    expect(insideFace(FACE_GEOMETRY.vuPosition, 18)).toBe(true);
     expect(insideFace(FACE_GEOMETRY.labelPosition, 14)).toBe(true);
     // The pivot hub is drawn at the bottom centre of the face.
     expect(insideFace(pivot, 9)).toBe(true);
+  });
+
+  it('keeps the signature inside the face and clear of the needle', () => {
+    const { x, y, ascender, descender } = FACE_GEOMETRY.signature;
+    const top = y - ascender;
+    const bottom = y + descender;
+    expect(x).toBeGreaterThanOrEqual(face.left + 4);
+    expect(top).toBeGreaterThanOrEqual(face.top + 4);
+    expect(bottom).toBeLessThanOrEqual(face.bottom - 4);
+    // The strongest statement here: the needle runs straight from the pivot to a tip at most
+    // needleLength away, so nothing above pivot.y - needleLength can ever be crossed by it — at
+    // any reading, including 0 VU where it points straight up.
+    const needleCeiling = pivot.y - FACE_GEOMETRY.needleLength;
+    expect(bottom).toBeLessThanOrEqual(needleCeiling);
+    // And it begins outside the tick ring, so the scale's arc cannot run through it.
+    expect(Math.hypot(x - pivot.x, top - pivot.y)).toBeGreaterThan(FACE_GEOMETRY.tickOuter);
   });
 
   it('draws the whole frame inside the viewBox', () => {

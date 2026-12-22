@@ -8,6 +8,17 @@
        Aluminium and cream for the movement, orange LED for the peak display, dark chrome for
        everything the instrument does not own. Only the meter moves; nothing here animates on its
        own, because a panel that repaints at playback rate pins LUNA's web view (docs/DRAWING.md). */
+    /* Sacramento by Brian J. Bonislawsky DBA Astigmatic, SIL Open Font License 1.1 — see
+       assets/fonts/OFL-Sacramento.txt. Bundled locally rather than fetched from a CDN: the page's
+       CSP allows only its own origin, localhost and data:, so a remote font would simply not
+       load, and the panel has to work with no network. */
+    @font-face {
+      font-family: 'Sacramento';
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url('assets/fonts/Sacramento.woff2') format('woff2');
+    }
     :root {
       color-scheme: dark;
       --chrome: #16161a;
@@ -82,7 +93,9 @@
     .face .hub { fill: #1c1c1f; }
     .face .hub-inner { fill: #4a4a4f; }
     .face .face-label { fill: #6b6353; font: 10px ui-monospace, Menlo, monospace; letter-spacing: 0.1em; }
-    .face .vu-mark { fill: #5d5647; font: 15px ui-monospace, Menlo, monospace; letter-spacing: 0.16em; }
+    /* The maker's signature, in the script face bundled with the page. Inks darker than the scale,
+       which is printed in near-black. */
+    .face .signature { fill: #55503f; font-family: 'Sacramento', 'Snell Roundhand', 'Segoe Script', cursive; }
     .face.clip .needle-tip { stroke: var(--clip); }
     .face.clip { filter: drop-shadow(0 0 6px rgba(255, 59, 48, 0.55)); }
 

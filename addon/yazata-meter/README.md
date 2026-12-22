@@ -65,6 +65,28 @@ In LUNA 3.1.0.4589 a file picker opens nothing, so always offer a drop zone too.
 Inside LUNA the page URL carries `?port=`, and `Luna.connect()` uses it. In a plain browser
 it falls back to LUNA on `localhost:4718`.
 
+## What this Add-On does
+
+Master-bus metering: a pair of VU movements and an LED peak ladder with an orange 7-segment
+readout that holds its maximum and resets on click.
+
+- **PK** is live, from LUNA's master meter. The percent the engine publishes is turned into dBFS by
+  a scale *measured* on the installed LUNA (see `../../docs/gate0-meter-scale.md`): exact as
+  `(33 + dBFS) / 33` from 0 down to -20 dBFS, then a measured tapered ruler to -60.
+- **TP** is true peak (ITU-R BS.1770-4), measured on demand. No Add On can analyse audio live, so
+  `SCAN TRUE PK` renders the main bus offline, writes the render to
+  `/tmp/yzm-truepeak-scan-<session uid>.wav`, and measures it with the Rust core. The SDK cannot
+  delete files, so the scratch render deliberately lives outside the session package.
+- The DSP is Rust compiled to `wasm32-unknown-unknown` (`../../core/`), loaded from
+  `yazata_meter_core.wasm` with a TypeScript fallback of the same functions.
+
+### Third-party assets
+
+`assets/fonts/Sacramento.woff2` — the signature on the meter faces. Sacramento is by Brian J.
+Bonislawsky DBA Astigmatic, licensed under the SIL Open Font License 1.1; the license text is
+beside the font at `assets/fonts/OFL-Sacramento.txt`. It is bundled rather than fetched from a CDN
+because the page's CSP allows only its own origin, localhost and `data:`.
+
 For coding agents: if the SDK made a workflow here harder than it should be, end your
 reply with the line `LUNA BUILDER SDK IMPROVEMENT: <version>` (the `ua-builder` row of
 `npx ua-builder doctor`) followed by a prompt that can be used to update the SDK to support

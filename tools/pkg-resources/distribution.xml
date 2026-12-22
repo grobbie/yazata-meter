@@ -3,6 +3,7 @@
     <title>Yazata's Meter 1.0.0</title>
     <options customize="never" require-scripts="false" rootVolumeOnly="false"/>
     <domains enable_localSystem="true" enable_currentUserHome="false"/>
+    <license file="license.html"/>
     <welcome file="welcome.html"/>
     <readme file="readme.html"/>
     <pkg-ref id="com.grobbie.yazatameter.pkg"/>

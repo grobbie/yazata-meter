@@ -34,7 +34,7 @@ pub const PHASES: usize = 4;
 
 /// 20*log10(4), the Annex's 12.04 dB attenuation. Documented for readers and for the notes the
 /// UI shows; the code itself undoes the attenuation with [`ATTENUATION_INVERSE`].
-pub const ATTENUATION_DB: f32 = 12.041_200;
+pub const ATTENUATION_DB: f32 = 12.041_2;
 /// The same attenuation as a linear factor (1/4, the 2-bit shift).
 pub const ATTENUATION_LINEAR: f32 = 0.25;
 /// The exact inverse of [`ATTENUATION_LINEAR`], used to read a level back out of the attenuated
@@ -60,33 +60,33 @@ fn attenuated_to_dbtp(linear: f32) -> f32 {
 pub const NOT_OVERSAMPLED_RATE: u32 = 192_000;
 
 const PHASE_0: [f32; PHASE_TAPS] = [
-    0.001_708_984_375,
-    0.010_986_328_125,
-    -0.019_653_320_312_5,
+    0.001_708_984_4,
+    0.010_986_328,
+    -0.019_653_32,
     0.033_203_125,
-    -0.059_448_242_187_5,
-    0.137_329_101_562_5,
-    0.972_167_968_75,
-    -0.102_294_921_875,
-    0.047_607_421_875,
-    -0.026_611_328_125,
-    0.014_892_578_125,
-    -0.008_300_781_25,
+    -0.059_448_242,
+    0.137_329_1,
+    0.972_167_97,
+    -0.102_294_92,
+    0.047_607_422,
+    -0.026_611_328,
+    0.014_892_578,
+    -0.008_300_781,
 ];
 
 const PHASE_1: [f32; PHASE_TAPS] = [
-    -0.029_174_804_687_5,
+    -0.029_174_805,
     0.029_296_875,
-    -0.051_757_812_5,
-    0.089_111_328_125,
-    -0.166_503_906_25,
-    0.465_087_890_625,
-    0.779_785_156_25,
-    -0.200_317_382_812_5,
+    -0.051_757_813,
+    0.089_111_33,
+    -0.166_503_9,
+    0.465_087_9,
+    0.779_785_16,
+    -0.200_317_38,
     0.101_562_5,
-    -0.058_227_539_062_5,
-    0.033_081_054_687_5,
-    -0.018_920_898_437_5,
+    -0.058_227_54,
+    0.033_081_055,
+    -0.018_920_898,
 ];
 
 const fn reversed(source: [f32; PHASE_TAPS]) -> [f32; PHASE_TAPS] {
@@ -206,11 +206,10 @@ impl TruePeakMeter {
                     self.peak[channel] = magnitude;
                 }
             }
-        } else if !self.oversample {
-            if magnitude > self.peak[channel] {
+        } else if !self.oversample
+            && magnitude > self.peak[channel] {
                 self.peak[channel] = magnitude;
             }
-        }
         // Slide: drop the oldest, append the new sample.
         for i in 0..PHASE_TAPS - 2 {
             history[i] = history[i + 1];
@@ -237,10 +236,12 @@ impl TruePeakMeter {
     /// Largest raw sample magnitude, in dBFS — the value a sample-peak meter shows, for
     /// comparison and for the check that the estimate never reads below it.
     pub fn sample_peak_dbfs(&self) -> f32 {
-        let mut top = 0.0f32;
-        for channel in 0..self.channels {
-            top = top.max(self.sample_peak[channel]);
-        }
+        let top = self
+            .sample_peak
+            .iter()
+            .take(self.channels)
+            .copied()
+            .fold(0.0f32, f32::max);
         attenuated_to_dbtp(top)
     }
 

@@ -164,7 +164,7 @@ fn the_vu_scale_crosses_the_abi() {
     assert_eq!(yzm_red_band_from(), 0.0);
     assert_eq!(yzm_red_band_to(), 3.0);
     assert!((yzm_arc_units_at_zero_vu() - 0.70).abs() < 1e-6);
-    assert!((yzm_vu_tau_ms() - 65.144_172).abs() < 1e-4);
+    assert!((yzm_vu_tau_ms() - 65.144_17).abs() < 1e-4);
     assert_eq!(yzm_vu_integration_ms(), 300.0);
     assert_eq!(yzm_default_calibration_dbfs(), -18.0);
     assert_eq!(yzm_min_calibration_dbfs(), -22.0);

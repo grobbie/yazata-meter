@@ -18,6 +18,10 @@
 //! * A null pointer, an out-of-range handler or a buffer shorter than `frames * channels` is
 //!   rejected (a no-op or a zero reading), never a panic: a panic in wasm aborts the instance.
 
+// `unsafe_code` is denied crate-wide in `lib.rs` and allowed only in this module. Clippy reads
+// those two as a duplicated attribute; they are deliberate, and the pair is exactly what confines
+// `unsafe` to one file, so the lint is silenced here rather than either statement dropped.
+#![allow(clippy::duplicated_attributes)]
 #![allow(unsafe_code)]
 
 use core::alloc::Layout;

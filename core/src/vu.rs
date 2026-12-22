@@ -17,7 +17,7 @@ use crate::MAX_CHANNELS;
 pub const INTEGRATION_MS: f32 = 300.0;
 
 /// Time constant that reaches 99% in [`INTEGRATION_MS`]: `300 / ln(100)`.
-pub const TAU_MS: f32 = 65.144_172;
+pub const TAU_MS: f32 = 65.144_17;
 
 /// Where 0 VU sits along the arc, as a fraction of full-scale deflection.
 pub const ARC_UNITS_AT_ZERO_VU: f32 = 0.70;

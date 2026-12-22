@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>Yazata's Meter 1.0.0</title>
+    <title>Yazata's Meter</title>
     <options customize="never" require-scripts="false" rootVolumeOnly="false"/>
     <domains enable_localSystem="true" enable_currentUserHome="false"/>
     <license file="license.html"/>
@@ -16,5 +16,5 @@
     <choice id="com.grobbie.yazatameter.pkg" visible="false">
         <pkg-ref id="com.grobbie.yazatameter.pkg"/>
     </choice>
-    <pkg-ref id="com.grobbie.yazatameter.pkg" version="1.0.0" onConclusion="none">component.pkg</pkg-ref>
+    <pkg-ref id="com.grobbie.yazatameter.pkg" version="@VERSION@" onConclusion="none">component.pkg</pkg-ref>
 </installer-gui-script>

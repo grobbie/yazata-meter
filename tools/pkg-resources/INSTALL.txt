@@ -1,4 +1,4 @@
-Yazata's Meter 1.0.0 -- VST3 / CLAP for macOS (universal: Apple Silicon + Intel)
+Yazata's Meter -- VST3 / CLAP for macOS (universal: Apple Silicon + Intel)
 
 1. Quit LUNA (and any other DAW).
 2. Copy the two bundles to your plug-in folders:

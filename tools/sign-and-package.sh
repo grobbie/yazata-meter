@@ -15,7 +15,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-version="1.0.0"
+version="$(grep -m1 '^version' "$root/vst3/Cargo.toml" | cut -d'"' -f2)"
 bundled="$root/vst3/target/bundled"
 resources="$root/tools/pkg-resources"
 dist="$root/dist"
@@ -40,6 +40,13 @@ mkdir -p "$stage/Library/Audio/Plug-Ins/VST3" "$stage/Library/Audio/Plug-Ins/CLA
 cp -R "$bundled/yazata-meter-vst3.vst3" "$stage/Library/Audio/Plug-Ins/VST3/"
 cp -R "$bundled/yazata-meter-vst3.clap" "$stage/Library/Audio/Plug-Ins/CLAP/"
 
+# nice-plug's bundler hardcodes 1.0.0 in the macOS Info.plist template; set the real version.
+for plist in "$stage/Library/Audio/Plug-Ins/VST3/yazata-meter-vst3.vst3/Contents/Info.plist" \
+             "$stage/Library/Audio/Plug-Ins/CLAP/yazata-meter-vst3.clap/Contents/Info.plist"; do
+    plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+    plutil -replace CFBundleVersion -string "$version" "$plist"
+done
+
 signed=no
 if [ -n "$app_identity" ]; then
     echo "== signing bundles with: $app_identity"
@@ -59,12 +66,13 @@ pkgbuild --root "$stage" --identifier "com.grobbie.yazatameter.pkg" --version "$
     --install-location / "$work/component.pkg"
 
 echo "== building the installer: $pkg"
+sed "s/@VERSION@/$version/g" "$resources/distribution.xml" > "$work/distribution.xml"
 if [ -n "$installer_identity" ] && [ "$signed" = yes ]; then
-    productbuild --distribution "$resources/distribution.xml" --resources "$resources" \
+    productbuild --distribution "$work/distribution.xml" --resources "$resources" \
         --package-path "$work" --sign "$installer_identity" "$pkg"
     pkgutil --check-signature "$pkg" | head -6
 else
-    productbuild --distribution "$resources/distribution.xml" --resources "$resources" \
+    productbuild --distribution "$work/distribution.xml" --resources "$resources" \
         --package-path "$work" "$pkg"
     echo "!! UNSIGNED installer — users must approve it once in System Settings > Privacy & Security > Open Anyway"
 fi

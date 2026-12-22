@@ -1,6 +1,6 @@
 [package]
 name = "yazata-meter-vst3"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Yazata's Meter, VST3/CLAP: average-responding VU, RMS, sample peak and live true peak."

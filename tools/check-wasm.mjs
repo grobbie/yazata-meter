@@ -21,10 +21,16 @@ const referencePath = join(here, 'reference-truepeak.json');
 
 let failures = 0;
 function check(label, actual, expected, tolerance) {
-  const ok = Math.abs(actual - expected) <= tolerance;
+  // Equal infinities are equal; `Infinity - Infinity` is NaN, which would otherwise read as a
+  // failure every time a check expects silence (the meter's own floor is -Infinity).
+  const ok =
+    actual === expected ||
+    (Number.isFinite(actual) && Number.isFinite(expected) && Math.abs(actual - expected) <= tolerance);
   if (!ok) failures += 1;
   const verdict = ok ? 'ok  ' : 'FAIL';
-  console.log(`${verdict} ${label}: ${actual.toFixed(4)} (expected ${expected.toFixed(4)} +-${tolerance})`);
+  const show = (value) =>
+    Number.isFinite(value) ? value.toFixed(4) : value === Number.NEGATIVE_INFINITY ? '-inf' : String(value);
+  console.log(`${verdict} ${label}: ${show(actual)} (expected ${show(expected)} +-${tolerance})`);
 }
 
 /** Asserts a value is at or above a floor — for invariants, not equalities. */
@@ -80,8 +86,20 @@ console.log(`wasm imports: ${imports.length === 0 ? 'none (self-contained)' : im
 const instance = await WebAssembly.instantiate(module, {});
 const wasm = instance.exports;
 
-check('abi version', wasm.wsm_abi_version(), 1, 0);
+check('abi version', wasm.wsm_abi_version(), 2, 0);
 check('max channels', wasm.wsm_max_channels(), 8, 0);
+
+// The meter's published scale, against the levels measured on LUNA 3.1.3 (docs/gate0-meter-scale.md).
+// Above -20 dBFS it is exactly (33 + dBFS) / 33; below that the ruler tapers, and these points are
+// the measured taper rather than a guess.
+check('meter percent for -18 dBFS', wasm.wsm_meter_percent_to_dbfs(0.454545), -18, 0.01);
+check('meter percent for -6 dBFS', wasm.wsm_meter_percent_to_dbfs(0.818182), -6, 0.01);
+check('meter percent for -21 dBFS', wasm.wsm_meter_percent_to_dbfs(0.363636), -21, 0.01);
+check('meter percent for -30 dBFS (tapered)', wasm.wsm_meter_percent_to_dbfs(0.242424), -30, 0.01);
+check('meter percent for -48 dBFS (tapered)', wasm.wsm_meter_percent_to_dbfs(0.077922), -48, 0.01);
+check('meter percent for -60 dBFS is silence', wasm.wsm_meter_percent_to_dbfs(0), Number.NEGATIVE_INFINITY, 0);
+check('dBFS -18 back to a meter percent', wasm.wsm_dbfs_to_meter_percent(-18), 0.454545, 0.0001);
+check('dBFS -60 is an empty bar', wasm.wsm_dbfs_to_meter_percent(-60), 0, 0);
 
 // Scalars, including the clamping the UI cannot be trusted to do alone.
 check('calibration clamps -30 to -22', wasm.wsm_clamp_calibration_dbfs(-30), -22, 0);

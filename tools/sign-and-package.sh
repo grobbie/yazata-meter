@@ -24,7 +24,7 @@ pkg="$dist/Yazata-Meter-$version.pkg"
 zip="$dist/Yazata-Meter-$version-macOS.zip"
 
 find_identity() {
-    security find-identity -v 2>/dev/null | grep -F "$1" | head -1 | sed -E 's/^[[:space:]]*[0-9]+[[:space:]]+([0-9A-F]{40})[[:space:]]+"(.*)"/\2/' || true
+    security find-identity -v 2>/dev/null | grep -F "$1" | head -1 | sed -E 's/^[[:space:]]*[0-9]+\)[[:space:]]+[0-9A-F]{40}[[:space:]]+"(.*)"/\1/' || true
 }
 
 app_identity="$(find_identity "Developer ID Application")"

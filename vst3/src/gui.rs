@@ -63,6 +63,8 @@ pub enum Action {
     /// The new calibration reference, dBFS.
     Calibration(f32),
     Reset,
+    /// Open the maker's website in the default browser.
+    OpenWebsite,
 }
 
 pub fn create(params: Arc<MeterParams>, shared: Arc<Shared>) -> Option<EguiEditor<MeterGui>> {
@@ -108,8 +110,18 @@ impl NiceEguiApp for MeterGui {
                 setter.end_set_parameter(&self.params.calibration_dbfs);
             }
             Action::Reset => self.shared.reset.store(true, Ordering::Relaxed),
+            Action::OpenWebsite => open_website(),
         }
     }
+}
+
+/// Open the maker's website in the default browser. A spawned child, not waited on: the editor
+/// thread must not block on the OS.
+fn open_website() {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg("https://yazata.be").spawn();
+    #[cfg(not(target_os = "macos"))]
+    let _ = std::process::Command::new("xdg-open").arg("https://yazata.be").spawn();
 }
 
 /// Draw the whole panel and report what the click asked for.
@@ -146,27 +158,22 @@ pub fn draw(
         painter.rect_filled(bar(506.0, y - 13.0, 46.0, 14.0), CornerRadius::same(3), colour);
     }
 
-    // ---- readout ---------------------------------------------------------------------------
-    let (value_text, unit) = match mode {
-        MODE_TP => (format_db(shared.true_peak()), "dBTP"),
-        MODE_RMS => (format_db(shared.rms()), "dBFS"),
-        MODE_PK => (format_db(shared.peak()), "dBFS"),
-        _ => (format_db(shared.vu(0).max(shared.vu(1))), "VU"),
+    // ---- readout: a classic orange 7-segment display, as the Add-On has --------------------
+    let (value_db, unit) = match mode {
+        MODE_TP => (shared.true_peak(), "dBTP"),
+        MODE_RMS => (shared.rms(), "dBFS"),
+        MODE_PK => (shared.peak(), "dBFS"),
+        _ => (shared.vu(0).max(shared.vu(1)), "VU"),
     };
-    let readout = bar(576.0, 62.0, 132.0, 54.0);
+    let readout = bar(576.0, 58.0, 132.0, 62.0);
     painter.rect_filled(readout, CornerRadius::same(4), Color32::from_rgb(18, 16, 14));
+    let lit = if over { Color32::from_rgb(255, 90, 80) } else { ORANGE };
+    draw_seven_seg(painter, bar(580.0, 62.0, 124.0, 40.0), format_seven_seg(value_db), lit);
     painter.text(
-        at(642.0, 82.0),
-        Align2::CENTER_CENTER,
-        &value_text,
-        FontId::monospace(30.0 * scale),
-        if over { Color32::from_rgb(255, 90, 80) } else { ORANGE },
-    );
-    painter.text(
-        at(642.0, 104.0),
+        at(642.0, 111.0),
         Align2::CENTER_CENTER,
         unit,
-        FontId::monospace(11.0 * scale),
+        FontId::monospace(9.0 * scale),
         Color32::from_rgb(150, 120, 90),
     );
 
@@ -230,25 +237,123 @@ pub fn draw(
         FontId::proportional(12.0 * scale),
         Color32::from_rgb(110, 110, 118),
     );
+
+    // ---- the maker's link: hover shows a hand and an underline; a click asks to open it -----
+    let link = bar(600.0, 340.0, 94.0, 24.0);
+    let hovering = painter.ctx().pointer_hover_pos().is_some_and(|pos| link.contains(pos));
+    if hovering {
+        painter.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     painter.text(
-        at(652.0, 352.0),
+        link.center(),
         Align2::CENTER_CENTER,
         "yazata.be",
         FontId::proportional(10.0 * scale),
-        Color32::from_rgb(80, 80, 88),
+        if hovering { ORANGE } else { Color32::from_rgb(110, 110, 118) },
     );
+    if hovering {
+        let underline_y = link.center().y + 6.0 * scale;
+        painter.line_segment(
+            [
+                Pos2::new(link.left() + 22.0 * scale, underline_y),
+                Pos2::new(link.right() - 22.0 * scale, underline_y),
+            ],
+            Stroke::new(1.0 * scale, ORANGE),
+        );
+    }
+    if hit(link) {
+        action = Action::OpenWebsite;
+    }
 
     action
 }
 
-fn format_db(db: f32) -> String {
-    if !db.is_finite() || db <= -100.0 {
-        "−∞".to_string()
-    } else if db >= 0.0 {
-        format!("+{db:.1}")
-    } else {
-        format!("{db:.1}").replace('-', "−")
+/// The four glyph slots of the readout: sign, tens, units, tenths — the Add-On's `formatReadout`,
+/// so `-16.6` becomes `['-','1','6','6']` and silence becomes `['-',' ','-','-']`.
+fn format_seven_seg(value: f32) -> [char; 4] {
+    if !value.is_finite() {
+        return ['-', ' ', '-', '-'];
     }
+    let clamped = value.clamp(-99.9, 99.9);
+    let sign = if clamped < 0.0 { '-' } else { ' ' };
+    let magnitude = format!("{:.1}", clamped.abs());
+    let (whole, tenths) = magnitude.split_once('.').unwrap_or(("0", "0"));
+    let digits: Vec<char> = whole.chars().collect();
+    let tens = if digits.len() >= 2 { digits[digits.len() - 2] } else { ' ' };
+    let units = digits.last().copied().unwrap_or('0');
+    let tenths = tenths.chars().next().unwrap_or('0');
+    [sign, tens, units, tenths]
+}
+
+/// Segments for a glyph: bit 0 = a (top), 1 = b (top-right), 2 = c (bottom-right), 3 = d (bottom),
+/// 4 = e (bottom-left), 5 = f (top-left), 6 = g (middle). The Add-On's `GLYPHS`, as bits.
+fn segments_of(glyph: char) -> u8 {
+    match glyph {
+        '0' => 0x3F,
+        '1' => 0x06,
+        '2' => 0x5B,
+        '3' => 0x4F,
+        '4' => 0x66,
+        '5' => 0x6D,
+        '6' => 0x7D,
+        '7' => 0x07,
+        '8' => 0x7F,
+        '9' => 0x6F,
+        '-' => 0x40,
+        _ => 0x00,
+    }
+}
+
+const CELL_W: f32 = 30.0;
+const CELL_H: f32 = 56.0;
+const CELL_GAP: f32 = 7.0;
+const CELL_STROKE: f32 = 6.0;
+/// Unlit segments are still visible on the panel, the way an LED segment is.
+const SEG_DIM: Color32 = Color32::from_rgb(58, 34, 12);
+
+/// Draw the four glyphs as a seven-segment display: dim segments always, lit ones with a glow.
+fn draw_seven_seg(painter: &Painter, rect: Rect, glyphs: [char; 4], lit: Color32) {
+    let total_w = 4.0 * CELL_W + 3.0 * CELL_GAP;
+    let k = (rect.width() / total_w).min(rect.height() / CELL_H);
+    if !k.is_finite() || k <= 0.0 {
+        return;
+    }
+    let x_start = rect.center().x - total_w * k * 0.5;
+    let y0 = rect.center().y - CELL_H * k * 0.5;
+    let stroke_w = CELL_STROKE * k;
+    let glow = Color32::from_rgba_unmultiplied(lit.r(), lit.g(), lit.b(), 70);
+
+    for (index, glyph) in glyphs.iter().enumerate() {
+        let x = x_start + index as f32 * (CELL_W + CELL_GAP) * k;
+        let x_0 = x + stroke_w;
+        let x_1 = x + CELL_W * k - stroke_w;
+        let y_0 = y0 + stroke_w;
+        let y_1 = y0 + CELL_H * k - stroke_w;
+        let y_m = y0 + CELL_H * k * 0.5;
+        let segments = [
+            (Pos2::new(x_0, y_0), Pos2::new(x_1, y_0)), // a
+            (Pos2::new(x_1, y_0), Pos2::new(x_1, y_m)), // b
+            (Pos2::new(x_1, y_m), Pos2::new(x_1, y_1)), // c
+            (Pos2::new(x_0, y_1), Pos2::new(x_1, y_1)), // d
+            (Pos2::new(x_0, y_m), Pos2::new(x_0, y_1)), // e
+            (Pos2::new(x_0, y_0), Pos2::new(x_0, y_m)), // f
+            (Pos2::new(x_0, y_m), Pos2::new(x_1, y_m)), // g
+        ];
+        let mask = segments_of(*glyph);
+        for (bit, (from, to)) in segments.into_iter().enumerate() {
+            if mask & (1 << bit) != 0 {
+                painter.line_segment([from, to], Stroke::new(stroke_w * 2.0, glow));
+                painter.line_segment([from, to], Stroke::new(stroke_w * 0.9, lit));
+            } else {
+                painter.line_segment([from, to], Stroke::new(stroke_w * 0.55, SEG_DIM));
+            }
+        }
+    }
+
+    // The decimal point, in the gap between the units and the tenths cells.
+    let dot_x = x_start + (3.0 * (CELL_W + CELL_GAP) - CELL_GAP * 0.5 - 3.0) * k;
+    let dot_y = y0 + (CELL_H - 6.0) * k;
+    painter.circle_filled(Pos2::new(dot_x, dot_y), 3.5 * k, lit);
 }
 
 fn darken(colour: Color32) -> Color32 {
@@ -347,8 +452,12 @@ mod tests {
                     }
                 }
                 egui::Shape::LineSegment { points: pair, .. } => {
-                    points.push(pair[0]);
-                    points.push(pair[1]);
+                    // Only the faces (x < 500 in design space): the readout's own segments must
+                    // not make the needle test look like the needle moved.
+                    if pair[0].x < 500.0 && pair[1].x < 500.0 {
+                        points.push(pair[0]);
+                        points.push(pair[1]);
+                    }
                 }
                 _ => {}
             }
@@ -387,5 +496,77 @@ mod tests {
         let (_, quiet) = render(-18.0, -18.0, -20.0, MODE_VU);
         let (_, loud) = render(-18.0, -18.0, 3.0, MODE_VU);
         assert_ne!(quiet, loud, "the needle did not move between -20 VU and +3 VU");
+    }
+
+    /// Count the lit (full-opacity orange) seven-segment lines in the readout.
+    fn lit_segments(peak_now_db: f32, peak_hold_db: f32, vu_db: f32, mode: i32) -> usize {
+        let shared = Shared::default();
+        shared.peak_now_db.store(peak_now_db, Ordering::Relaxed);
+        shared.peak_db.store(peak_hold_db, Ordering::Relaxed);
+        shared.rms_db.store(-18.0, Ordering::Relaxed);
+        shared.tp_db.store(peak_hold_db, Ordering::Relaxed);
+        shared.vu_db[0].store(vu_db, Ordering::Relaxed);
+        shared.vu_db[1].store(vu_db, Ordering::Relaxed);
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
+        let mut output = ctx.run_ui(input, |ui| {
+            let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
+            draw(&painter, response.rect, &shared, -18.0, mode, None);
+        });
+        output.textures_delta.clear();
+        output
+            .shapes
+            .into_iter()
+            .filter(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment { points, stroke } => {
+                    points[0].x > 570.0 && stroke.color == ORANGE
+                }
+                _ => false,
+            })
+            .count()
+    }
+
+    #[test]
+    fn the_readout_draws_seven_segment_glyphs() {
+        // " 0.0": two '0' cells, 6 segments each.
+        assert_eq!(lit_segments(-18.0, -18.0, 0.0, MODE_VU), 12, "\" 0.0\" should light 12 segments");
+        // " 8.0": 7 + 6.
+        assert_eq!(lit_segments(-18.0, -18.0, 8.0, MODE_VU), 13, "\" 8.0\" should light 13 segments");
+        // "-4.0": '-' is 1 segment, '4' is 4, '0' is 6.
+        assert_eq!(lit_segments(-18.0, -18.0, -4.0, MODE_VU), 11, "\"-4.0\" should light 11 segments");
+    }
+
+    #[test]
+    fn the_glyph_format_matches_the_addon() {
+        assert_eq!(format_seven_seg(-16.6), ['-', '1', '6', '6']);
+        assert_eq!(format_seven_seg(0.0), [' ', ' ', '0', '0']);
+        assert_eq!(format_seven_seg(0.9), [' ', ' ', '0', '9']);
+        assert_eq!(format_seven_seg(120.0), [' ', '9', '9', '9']);
+        assert_eq!(format_seven_seg(f32::NEG_INFINITY), ['-', ' ', '-', '-']);
+    }
+
+    fn action_for_click(click: Option<Pos2>) -> Action {
+        let shared = Shared::default();
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
+        let mut result = Action::None;
+        let mut output = ctx.run_ui(input, |ui| {
+            let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
+            result = draw(&painter, response.rect, &shared, -18.0, MODE_VU, click);
+        });
+        output.textures_delta.clear();
+        result
+    }
+
+    #[test]
+    fn clicking_the_link_asks_to_open_the_website() {
+        assert_eq!(action_for_click(Some(Pos2::new(647.0, 352.0))), Action::OpenWebsite);
+        // A click on the mode row is not the link.
+        assert_eq!(action_for_click(Some(Pos2::new(659.0, 137.0))), Action::Mode(2));
+        assert_eq!(action_for_click(Some(Pos2::new(642.0, 208.0))), Action::Reset);
+        assert_eq!(action_for_click(Some(Pos2::new(589.0, 172.0))), Action::Calibration(-19.0));
+        assert_eq!(action_for_click(None), Action::None);
     }
 }

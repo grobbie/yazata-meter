@@ -11,7 +11,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use egui::{Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
 use nice_plug_egui::{
@@ -86,10 +86,11 @@ pub fn create(params: Arc<MeterParams>, shared: Arc<Shared>) -> Option<EguiEdito
 impl NiceEguiApp for MeterGui {
     fn build(
         &mut self,
-        _egui_ctx: egui::Context,
+        egui_ctx: egui::Context,
         nice_gui_ctx: GuiContext,
         _frame: &mut nice_plug_egui::Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
+        install_fonts(&egui_ctx);
         self.open = Some(Open { gui_ctx: nice_gui_ctx });
         Ok(())
     }
@@ -140,6 +141,21 @@ fn open_website() {
     let _ = std::process::Command::new("xdg-open").arg("https://yazata.be").spawn();
 }
 
+/// Load the Sacramento face into egui for the signature; egui reads TTF, not the Add-On's woff2.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "sacramento".to_owned(),
+        Arc::new(egui::FontData::from_static(include_bytes!(
+            "../assets/Sacramento-Regular.ttf"
+        ))),
+    );
+    fonts
+        .families
+        .insert(FontFamily::Name("sacramento".into()), vec!["sacramento".to_owned()]);
+    ctx.set_fonts(fonts);
+}
+
 /// Draw the whole panel and report what the click asked for.
 pub fn draw(
     painter: &Painter,
@@ -161,7 +177,8 @@ pub fn draw(
 
     // ---- the two VU movements -------------------------------------------------------------
     for (channel, x) in [16.0_f32, 256.0].into_iter().enumerate() {
-        draw_face(painter, bar(x, 16.0, 232.0, 250.0), scale, shared.vu(channel), over);
+        let label = if channel == 0 { "L" } else { "R" };
+        draw_face(painter, bar(x, 16.0, 232.0, 250.0), scale, shared.vu(channel), over, label);
     }
 
     // ---- peak ladder: the live peak per block, not the hold (the hold is only the readout) ---
@@ -394,7 +411,7 @@ fn darken(colour: Color32) -> Color32 {
 }
 
 /// Draw one movement: aluminium frame, cream dial, the VU scale, the red band and the needle.
-fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool) {
+fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool, label: &str) {
     painter.rect_filled(frame, CornerRadius::same(10), ALU);
     painter.rect_stroke(frame, CornerRadius::same(10), Stroke::new(1.5 * scale, ALU_HI), StrokeKind::Inside);
 
@@ -420,23 +437,61 @@ fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool)
         previous = next;
     }
 
-    // Scale marks: a tick and its numeral.
-    for mark in vu::SCALE_MARKS {
-        let angle = vu::needle_deg(mark);
+    // Scale marks: a tick and its numeral. As on the Add-On's face the numerals sit at two
+    // alternating radii so the crowded top of the scale stays readable, and the marks from 0 VU
+    // up — ticks and numerals — are red (tick 132->116, numerals 96 and 109 of 132 there).
+    for (index, mark) in vu::SCALE_MARKS.iter().enumerate() {
+        let angle = vu::needle_deg(*mark);
         let direction = angle_at(angle);
         let outer = pivot + direction * radius;
-        let inner = pivot + direction * (radius - 7.0 * scale);
-        painter.line_segment([outer, inner], Stroke::new(1.4 * scale, INK));
-        let label = if mark == 0.0 {
+        let inner = pivot + direction * (radius - 16.0 * scale);
+        let in_red = *mark >= 0.0;
+        let tick_colour = if in_red { RED } else { INK };
+        painter.line_segment(
+            [outer, inner],
+            Stroke::new((if in_red { 2.0 } else { 1.4 }) * scale, tick_colour),
+        );
+        let numeral_radius = if index % 2 == 0 {
+            radius - 36.0 * scale
+        } else {
+            radius - 23.0 * scale
+        };
+        let text_pos = pivot + direction * numeral_radius;
+        let text = if *mark == 0.0 {
             "0".to_string()
         } else if mark.fract() == 0.0 {
-            format!("{:+}", mark as i32)
+            format!("{:+}", *mark as i32)
         } else {
             format!("{mark}")
         };
-        let text_pos = pivot + direction * (radius - 17.0 * scale);
-        painter.text(text_pos, Align2::CENTER_CENTER, label, FontId::proportional(9.0 * scale), INK);
+        let numeral_colour = if in_red { Color32::from_rgb(0x8e, 0x1f, 0x1f) } else { INK };
+        painter.text(
+            text_pos + Vec2::new(0.0, 4.0 * scale),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::monospace(12.0 * scale),
+            numeral_colour,
+        );
     }
+
+    // The maker's signature, centred above the scale. It is held above the needle's tip at 0 VU:
+    // the needle reaches dial top + 53 here (the Add-On's ceiling), baseline at 40, ink to 52.
+    painter.text(
+        Pos2::new(dial.center().x, dial.top() + 40.0 * scale),
+        Align2::CENTER_BOTTOM,
+        "Yazata",
+        FontId::new(22.0 * scale, FontFamily::Name("sacramento".into())),
+        Color32::from_rgb(0x55, 0x50, 0x3f),
+    );
+
+    // The channel label, bottom-left of the face, as on the Add-On's face.
+    painter.text(
+        Pos2::new(dial.left() + 16.0 * scale, pivot.y - 4.0 * scale),
+        Align2::LEFT_BOTTOM,
+        label,
+        FontId::monospace(11.0 * scale),
+        Color32::from_rgb(0x6b, 0x63, 0x53),
+    );
 
     // The needle: a dark body with the red tip of the tape-machine movements, the last ~18% of
     // its length — the Add-On's needle has the same 26-of-141 red tip. On an overload the tip
@@ -458,6 +513,35 @@ fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool)
 mod tests {
     use super::*;
 
+    /// A context with the signature font installed, as the editor's `build` does.
+    fn test_ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        ctx
+    }
+
+    /// Every text shape drawn in one frame, with its colour.
+    fn texts_of(shared: &Shared, mode: i32) -> Vec<(String, Option<Color32>)> {
+        let ctx = test_ctx();
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
+        let mut output = ctx.run_ui(input, |ui| {
+            let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
+            draw(&painter, response.rect, shared, -18.0, mode, None);
+        });
+        output.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in output.shapes {
+            if let egui::Shape::Text(text) = clipped.shape {
+                let colour = text
+                    .override_text_color
+                    .or_else(|| text.galley.job.sections.first().map(|s| s.format.color));
+                texts.push((text.galley.text().to_string(), colour));
+            }
+        }
+        texts
+    }
+
     /// Render the panel headlessly through egui. Returns how many ladder LEDs are lit and the
     /// endpoints of every line segment (the needle is the long ink segment across a face).
     fn render(peak_now_db: f32, peak_hold_db: f32, vu_db: f32, mode: i32) -> (usize, Vec<Pos2>) {
@@ -469,7 +553,7 @@ mod tests {
         shared.vu_db[0].store(vu_db, Ordering::Relaxed);
         shared.vu_db[1].store(vu_db, Ordering::Relaxed);
 
-        let ctx = egui::Context::default();
+        let ctx = test_ctx();
         let mut input = egui::RawInput::default();
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
         let mut output = ctx.run_ui(input, |ui| {
@@ -543,7 +627,7 @@ mod tests {
         shared.tp_db.store(peak_hold_db, Ordering::Relaxed);
         shared.vu_db[0].store(vu_db, Ordering::Relaxed);
         shared.vu_db[1].store(vu_db, Ordering::Relaxed);
-        let ctx = egui::Context::default();
+        let ctx = test_ctx();
         let mut input = egui::RawInput::default();
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
         let mut output = ctx.run_ui(input, |ui| {
@@ -584,7 +668,7 @@ mod tests {
 
     fn action_for_click(click: Option<Pos2>) -> Action {
         let shared = Shared::default();
-        let ctx = egui::Context::default();
+        let ctx = test_ctx();
         let mut input = egui::RawInput::default();
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
         let mut result = Action::None;
@@ -609,7 +693,7 @@ mod tests {
     /// Drive a real egui interaction through the same press-detection the editor uses:
     /// move, press, release, idle — one frame each. Returns the action per frame.
     fn actions_over_a_click(pos: Pos2) -> Vec<Action> {
-        let ctx = egui::Context::default();
+        let ctx = test_ctx();
         let shared = Shared::default();
         let mut was_down = false;
         let mut frame = |ctx: &egui::Context, events: Vec<egui::Event>| -> Action {
@@ -669,9 +753,23 @@ mod tests {
     }
 
     #[test]
+    fn the_faces_have_channel_labels_the_signature_and_red_upper_numerals() {
+        let texts = texts_of(&Shared::default(), MODE_VU);
+        let count = |needle: &str| texts.iter().filter(|(t, _)| t == needle).count();
+        assert_eq!(count("Yazata"), 2, "one signature per face: {texts:?}");
+        assert_eq!(count("L"), 1, "one L label: {texts:?}");
+        assert_eq!(count("R"), 1, "one R label: {texts:?}");
+        let colour_of = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, c)| *c);
+        // +1, +2, +3 are red; -3 is ink; 0 is red (the red band starts at 0).
+        assert_eq!(colour_of("+1"), Some(Some(Color32::from_rgb(0x8e, 0x1f, 0x1f))), "{texts:?}");
+        assert_eq!(colour_of("+3"), Some(Some(Color32::from_rgb(0x8e, 0x1f, 0x1f))), "{texts:?}");
+        assert_eq!(colour_of("-3"), Some(Some(INK)), "{texts:?}");
+    }
+
+    #[test]
     fn the_ladder_has_a_scale_and_the_title_is_white() {
         let shared = Shared::default();
-        let ctx = egui::Context::default();
+        let ctx = test_ctx();
         let mut input = egui::RawInput::default();
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
         let mut output = ctx.run_ui(input, |ui| {

@@ -99,6 +99,8 @@ export async function loadCore(url = 'yazata_meter_core.wasm'): Promise<CoreLoad
 
 interface WasmExports {
   memory: WebAssembly.Memory;
+  yzm_abi_version(): number;
+  yzm_max_channels(): number;
   yzm_buf_alloc(bytes: number): number;
   yzm_buf_free(ptr: number, bytes: number): void;
   yzm_vu_new(channels: number, updateMs: number): number;

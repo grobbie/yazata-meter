@@ -170,6 +170,28 @@ if (reference) {
   }
 }
 
+// An overload must read as an overload, and this is asserted against the *artifact* rather than the
+// source on purpose: a stale `.wasm` passes every source-level test and still meters wrongly inside
+// LUNA, which is exactly how the defect this guards against was found — the dB conversion
+// multiplied the stored level by ATTENUATION_INVERSE, overflowed to infinity, and folded to the
+// silence floor, so a signal past full scale read as -120 dBTP.
+console.log('\nan overload (a level past the f32 range), measured on the artifact:');
+{
+  const frames = 64;
+  const bytes = frames * Float32Array.BYTES_PER_ELEMENT;
+  const pointer = wasm.yzm_buf_alloc(bytes);
+  // Exactly f32::MAX.
+  new Float32Array(wasm.memory.buffer, pointer, frames).fill(3.4028234663852886e38);
+  const meter = wasm.yzm_true_peak_new(1, 48000);
+  const dbtp = wasm.yzm_true_peak_add(meter, pointer, frames, bytes);
+  const samplePeak = wasm.yzm_true_peak_sample_dbfs(meter);
+  wasm.yzm_true_peak_free(meter);
+  wasm.yzm_buf_free(pointer, bytes);
+  check('  true peak in dBTP', dbtp, 20 * Math.log10(3.4028234663852886e38), 0.5);
+  checkAtLeast('  not folded to the silence floor', dbtp + 119, 0);
+  checkAtLeast('  never below the sample peak', dbtp - samplePeak, -0.01);
+}
+
 // The estimator's accuracy band over a frequency sweep, measured on the artifact itself.
 console.log('\nfrequency sweep, sine at 0 dBTP (band is the measured Annex-table behaviour):');
 {

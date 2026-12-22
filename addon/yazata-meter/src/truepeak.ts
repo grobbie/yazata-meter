@@ -56,6 +56,12 @@ export const SCAN_FILE_NAME = 'yzm-truepeak-scan.wav';
  */
 export const MAX_RENDER_SECONDS = 600;
 
+/**
+ * The most channels the scanner will measure — the core's own limit, named once so the reader's
+ * check and the render's are the same number rather than two literals that can drift apart.
+ */
+export const MAX_RENDER_CHANNELS = 8;
+
 export type ScanStage = 'rendering' | 'reading' | 'measuring' | 'done';
 
 export interface ScanProgress {
@@ -183,13 +189,11 @@ export async function scanMasterTruePeak(options: ScanOptions): Promise<TruePeak
     await readBytes(url),
     // The panel downloads and measures this render on its own thread, so what it will accept is
     // bounded by what it can do without freezing LUNA's view: this core's channel count, and a
-    // documented length. Both are enforced by the reader before it allocates.
-    { maxChannels: 8, maxSeconds: MAX_RENDER_SECONDS },
+    // documented length. Both are enforced by the reader before it allocates — so by here, channels
+    // are already within the core's limit and the earlier check that said so has been removed
+    // rather than left to look like a guard that can never fire.
+    { maxChannels: MAX_RENDER_CHANNELS, maxSeconds: MAX_RENDER_SECONDS },
   );
-
-  if (audio.channels > 8) {
-    throw new Error(`the render has ${audio.channels} channels, more than this core meters`);
-  }
 
   report({ stage: 'measuring', detail: 'measuring true peak', fraction: 0 });
   const meter = core.createTruePeakMeter(audio.channels, audio.sampleRate);

@@ -126,6 +126,32 @@ ceiling with layout checks on alloc and free, non-finite audio being replaced be
 filter, the WAV reader's bounds-before-allocation ordering, the uid sanitisation, the DOM writers,
 the error paths, and the absence of credentials.
 
+### The fixes, re-checked
+
+A third fresh-context reviewer verified the five fixes specifically — judging the code on its own
+rather than against this document's account of it — and returned **passed**, with no security
+concerns and no logic errors. It reproduced the artifact-level overload result itself (770.637 dBTP
+and 770.637 dBFS, never below the sample peak), confirmed the clamp cannot overflow and cannot move
+a normal reading (`f32::MAX / 4` and `× 4` are exact power-of-two steps, and a real peak sits about
+38 orders of magnitude below the clamp), checked that no call site relies on post-disposal use,
+and confirmed the stylesheet link, the absence of inline scripts and handlers, and that the
+reader's limits are enforced before allocation.
+
+Its three suggestions and what became of them:
+
+- *The `channels > 8` check in the scan became unreachable once the reader enforced the limit.*
+  **Acted on** — the number is now one named constant (`MAX_RENDER_CHANNELS`), and the unreachable
+  check is gone rather than left looking like a guard that can never fire.
+- *An explicit byte limit would express the intent more directly than a time limit.* **Considered,
+  not needed** — memory is bounded linearly by the bytes actually downloaded (a float32 render
+  allocates roughly one byte per byte of file, a 16-bit render about two), so a lying header cannot
+  amplify an allocation; the time limit bounds the *work*, which was the freeze risk. Recorded here
+  rather than changed.
+- *Assert the overload clamp against the artifact, since a stale `.wasm` would pass every
+  source-level test and still meter wrongly inside LUNA.* **Acted on** — `tools/check-wasm.mjs` now
+  pushes `f32::MAX` through the shipped artifact and asserts the reading. That is the only check that
+  catches a stale build, and it is exactly how this defect was found.
+
 ## Process gaps
 
 - **`cargo clippy` is not installed**, so that lint tier did not run. `cargo build --release`
@@ -133,6 +159,11 @@ the error paths, and the absence of credentials.
   lint is worth having. Installing it is a toolchain change, so it waits on the owner.
 - The reviewers ran against the working tree, not a frozen commit; the fixes above were applied
   after their verdicts, and every one of them is covered by a test that fails without it.
+- **The tests were green while the bundle did not compile, and that is worth remembering.** One of
+  these fixes called `yzm_max_channels()` through the shim without declaring it on the shim's
+  `WasmExports` interface. Vitest does not typecheck, so all 77 tests passed against the real
+  artifact while `tsc` refused the build. Running the build — not only the tests — is what caught
+  it. The artifact itself was fine throughout; the shim's type for it was not.
 
 ## Residual risk
 

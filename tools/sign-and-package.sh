@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
-# Sign the universal VST3 + CLAP bundles, build an installer package, and notarise it.
+# Sign the universal VST3 + CLAP bundles, build the installer package, and notarise it.
 #
 #   tools/sign-and-package.sh
 #
-# Requires in the login keychain:
-#   "Developer ID Application: ..." (to sign the bundles)
-#   "Developer ID Installer: ..."   (to sign the .pkg)
+# Requires in the login keychain, for a fully signed release:
+#   "Developer ID Application: ..." (signs the bundles)
+#   "Developer ID Installer: ..."   (signs the .pkg)
 # and, to notarise, a stored notarytool profile (default name "yazata"):
 #   xcrun notarytool store-credentials yazata --apple-id robgibbon@me.com \
 #       --team-id <TEAMID> --password <app-specific-password>
 #
-# Without the certificates the script still builds an UNSIGNED package for inspection, and exits
-# non-zero so it cannot be mistaken for a signed release.
+# Without the certificates it still builds the installer, unsigned, and says so loudly. Users of
+# an unsigned installer must approve it once in System Settings > Privacy & Security > Open Anyway.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 version="1.0.0"
 bundled="$root/vst3/target/bundled"
+resources="$root/tools/pkg-resources"
 dist="$root/dist"
 profile="${NOTARY_PROFILE:-yazata}"
 pkg="$dist/Yazata-Meter-$version.pkg"
@@ -29,13 +30,16 @@ app_identity="$(find_identity "Developer ID Application")"
 installer_identity="$(find_identity "Developer ID Installer")"
 
 mkdir -p "$dist"
+rm -f "$dist/Yazata-Meter-$version-UNSIGNED.pkg"
 stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
+work="$(mktemp -d)"
+trap 'rm -rf "$stage" "$work"' EXIT
 
 mkdir -p "$stage/Library/Audio/Plug-Ins/VST3" "$stage/Library/Audio/Plug-Ins/CLAP"
 cp -R "$bundled/yazata-meter-vst3.vst3" "$stage/Library/Audio/Plug-Ins/VST3/"
 cp -R "$bundled/yazata-meter-vst3.clap" "$stage/Library/Audio/Plug-Ins/CLAP/"
 
+signed=no
 if [ -n "$app_identity" ]; then
     echo "== signing bundles with: $app_identity"
     xattr -cr "$stage/Library/Audio/Plug-Ins/VST3/yazata-meter-vst3.vst3" "$stage/Library/Audio/Plug-Ins/CLAP/yazata-meter-vst3.clap"
@@ -44,35 +48,37 @@ if [ -n "$app_identity" ]; then
         codesign --force --options runtime --timestamp --sign "$app_identity" "$bundle"
         codesign --verify --strict --verbose=2 "$bundle"
     done
+    signed=yes
 else
-    echo "!! no 'Developer ID Application' identity in the keychain — the bundles stay UNSIGNED"
+    echo "!! no 'Developer ID Application' identity — the bundles keep their ad-hoc signature"
 fi
 
-if [ -n "$installer_identity" ] && [ -n "$app_identity" ]; then
-    echo "== building signed installer: $pkg"
-    pkgbuild --root "$stage" --identifier "com.grobbie.yazatameter.pkg" --version "$version" \
-        --install-location / --sign "$installer_identity" "$pkg"
+echo "== building the component package"
+pkgbuild --root "$stage" --identifier "com.grobbie.yazatameter.pkg" --version "$version" \
+    --install-location / "$work/component.pkg"
+
+echo "== building the installer: $pkg"
+if [ -n "$installer_identity" ] && [ "$signed" = yes ]; then
+    productbuild --distribution "$resources/distribution.xml" --resources "$resources" \
+        --package-path "$work" --sign "$installer_identity" "$pkg"
     pkgutil --check-signature "$pkg" | head -6
 else
-    pkg="${dist}/Yazata-Meter-${version}-UNSIGNED.pkg"
-    echo "!! no 'Developer ID Installer' identity — building unsigned: $pkg"
-    pkgbuild --root "$stage" --identifier "com.grobbie.yazatameter.pkg" --version "$version" \
-        --install-location / "$pkg"
+    productbuild --distribution "$resources/distribution.xml" --resources "$resources" \
+        --package-path "$work" "$pkg"
+    echo "!! UNSIGNED installer — users must approve it once in System Settings > Privacy & Security > Open Anyway"
 fi
 
-if [ -n "$app_identity" ] && [ -n "$installer_identity" ]; then
+if [ "$signed" = yes ] && [ -n "$installer_identity" ]; then
     echo "== notarising (profile: $profile)"
     if xcrun notarytool submit "$pkg" --keychain-profile "$profile" --wait; then
         xcrun stapler staple "$pkg"
         spctl --assess --type install -vv "$pkg" || true
     else
         echo "!! notarisation did not run or did not pass — store credentials with:"
-        echo "   xcrun notarytool store-credentials $profile --apple-id robgibbon@me.com --team-id <TEAMID> --password <app-specific-password>"
+        echo "   xcrun notarytool store-credentials $profile --apple-id robgibbon@me.com --team-id <TEAMID>"
         exit 1
     fi
+    echo "== done (signed, notarised): $pkg"
 else
-    echo "!! not signed/notarised: install the two Developer ID certificates and re-run"
-    exit 1
+    echo "== done (UNSIGNED): $pkg"
 fi
-
-echo "== done: $pkg"

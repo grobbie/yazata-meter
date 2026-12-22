@@ -41,9 +41,19 @@ const ORANGE: Color32 = Color32::from_rgb(255, 138, 28);
 const GREEN: Color32 = Color32::from_rgb(62, 224, 106);
 const BUTTON: Color32 = Color32::from_rgb(34, 34, 40);
 
-/// Peak-ladder thresholds in dBFS, and the colour of each LED.
-const LED_THRESHOLDS_DBFS: [f32; 12] =
-    [-30.0, -27.0, -24.0, -21.0, -18.0, -15.0, -12.0, -9.0, -6.0, -3.0, 0.0, 3.0];
+/// Peak-ladder thresholds in dBFS, bottom segment first: 18 LEDs at 3 dB steps to +3.
+const LED_THRESHOLDS_DBFS: [f32; 18] = [
+    -48.0, -45.0, -42.0, -39.0, -36.0, -33.0, -30.0, -27.0, -24.0, -21.0, -18.0, -15.0, -12.0,
+    -9.0, -6.0, -3.0, 0.0, 3.0,
+];
+
+/// The ladder's scale: the labelled levels — 0, −3, −6, −12, −18, −24, −36, −48.
+const LADDER_SCALE_DBFS: [f32; 8] = [0.0, -3.0, -6.0, -12.0, -18.0, -24.0, -36.0, -48.0];
+
+/// Ladder geometry in design units: the bottom LED's centre, the pitch between LEDs, LED height.
+const LADDER_BOTTOM_Y: f32 = 256.0;
+const LADDER_PITCH: f32 = 12.8;
+const LADDER_LED_HEIGHT: f32 = 10.0;
 
 /// The red tip of the needle, as a fraction of its length: the Add-On's 26 units of 141.
 const NEEDLE_TIP_FRACTION: f32 = 26.0 / 141.0;
@@ -183,19 +193,23 @@ pub fn draw(
 
     // ---- peak ladder: the live peak per block, not the hold (the hold is only the readout) ---
     for (index, threshold) in LED_THRESHOLDS_DBFS.iter().enumerate() {
-        let y = 262.0 - index as f32 * 20.0;
+        let centre = LADDER_BOTTOM_Y - index as f32 * LADDER_PITCH;
         let lit = shared.peak_now() >= *threshold;
         let colour = if *threshold >= 0.0 { RED } else if *threshold >= -9.0 { AMBER } else { GREEN };
         let lit_colour = if over && *threshold >= 0.0 { Color32::from_rgb(255, 90, 80) } else { colour };
         let colour = if lit { lit_colour } else { darken(colour) };
-        painter.rect_filled(bar(506.0, y - 13.0, 46.0, 14.0), CornerRadius::same(3), colour);
+        painter.rect_filled(
+            bar(506.0, centre - LADDER_LED_HEIGHT * 0.5, 46.0, LADDER_LED_HEIGHT),
+            CornerRadius::same(2),
+            colour,
+        );
     }
-    // The scale, as on the Add-On's ladder: the three marked levels beside their LEDs.
-    for label in [-24.0_f32, -12.0, 0.0] {
+    // The scale: the labelled levels beside their LEDs.
+    for label in LADDER_SCALE_DBFS {
         if let Some(index) = LED_THRESHOLDS_DBFS.iter().position(|t| *t == label) {
-            let y = 262.0 - index as f32 * 20.0 - 6.0;
+            let centre = LADDER_BOTTOM_Y - index as f32 * LADDER_PITCH;
             painter.text(
-                at(558.0, y),
+                at(558.0, centre),
                 Align2::LEFT_CENTER,
                 format!("{label:.0}"),
                 FontId::proportional(9.0 * scale),
@@ -587,9 +601,10 @@ mod tests {
 
     #[test]
     fn the_ladder_lights_from_the_live_peak() {
-        assert_eq!(render(-18.0, -18.0, 0.0, MODE_VU).0, 5, "peak -18 dBFS should light 5 LEDs");
-        assert_eq!(render(0.0, 0.0, 0.0, MODE_VU).0, 11, "peak 0 dBFS should light 11 LEDs");
-        assert_eq!(render(3.0, 3.0, 0.0, MODE_VU).0, 12, "peak +3 dBFS should light all 12");
+        // 18 LEDs, -48..+3 in 3 dB steps. -18 lights -48..-18: 11 LEDs.
+        assert_eq!(render(-18.0, -18.0, 0.0, MODE_VU).0, 11, "peak -18 dBFS should light 11 LEDs");
+        assert_eq!(render(0.0, 0.0, 0.0, MODE_VU).0, 17, "peak 0 dBFS should light 17 LEDs");
+        assert_eq!(render(3.0, 3.0, 0.0, MODE_VU).0, 18, "peak +3 dBFS should light all 18");
         assert_eq!(render(-120.0, -120.0, -40.0, MODE_VU).0, 0, "silence should light none");
     }
 
@@ -787,8 +802,12 @@ mod tests {
             }
         }
         let colour_of = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, c)| *c);
-        assert!(colour_of("-24").is_some(), "the ladder has no -24 label: {texts:?}");
-        assert!(colour_of("-12").is_some(), "the ladder has no -12 label: {texts:?}");
+        let count = |needle: &str| texts.iter().filter(|(t, _)| t == needle).count();
+        for label in ["-48", "-36", "-24", "-18", "-12", "-6"] {
+            assert_eq!(count(label), 1, "the ladder should label {label} once: {texts:?}");
+        }
+        // -3 is on both dials and on the ladder.
+        assert_eq!(count("-3"), 3, "the ladder should label -3 as well as the two dials: {texts:?}");
         assert_eq!(colour_of("YAZATA'S METER"), Some(Some(Color32::WHITE)), "the title is not white");
     }
 }

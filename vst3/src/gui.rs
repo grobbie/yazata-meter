@@ -49,6 +49,8 @@ pub struct MeterGui {
     open: Option<Open>,
     params: Arc<MeterParams>,
     shared: Arc<Shared>,
+    /// Was the primary button down on the panel last frame? Used to act once on the press.
+    pointer_was_down: bool,
 }
 
 struct Open {
@@ -74,7 +76,7 @@ pub fn create(params: Arc<MeterParams>, shared: Arc<Shared>) -> Option<EguiEdito
         editor_state,
         repaint_notifier,
         EguiNiceSettings::new(),
-        MeterGui { open: None, params, shared },
+        MeterGui { open: None, params, shared, pointer_was_down: false },
     )
 }
 
@@ -97,7 +99,18 @@ impl NiceEguiApp for MeterGui {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
         let calibration = self.params.calibration_dbfs.value();
         let mode = *self.params.mode.lock();
-        let click = if response.clicked() { response.interact_pointer_pos() } else { None };
+        // Act on the *press*, once per press, rather than on egui's release-based `clicked()`.
+        // `clicked()` needs the press and release to be seen on the same widget; hosts that
+        // deliver the press late, or only part of it, made a button need two clicks before the
+        // readout followed. A press is the earliest unambiguous signal, so use it.
+        let down = response.is_pointer_button_down_on();
+        let pressed = down && !self.pointer_was_down;
+        self.pointer_was_down = down;
+        let click = if pressed {
+            response.interact_pointer_pos().or_else(|| response.hover_pos())
+        } else {
+            None
+        };
         let action = draw(&painter, response.rect, &self.shared, calibration, mode, click);
 
         match action {
@@ -568,5 +581,67 @@ mod tests {
         assert_eq!(action_for_click(Some(Pos2::new(642.0, 208.0))), Action::Reset);
         assert_eq!(action_for_click(Some(Pos2::new(589.0, 172.0))), Action::Calibration(-19.0));
         assert_eq!(action_for_click(None), Action::None);
+    }
+
+    /// Drive a real egui interaction through the same press-detection the editor uses:
+    /// move, press, release, idle — one frame each. Returns the action per frame.
+    fn actions_over_a_click(pos: Pos2) -> Vec<Action> {
+        let ctx = egui::Context::default();
+        let shared = Shared::default();
+        let mut was_down = false;
+        let mut frame = |ctx: &egui::Context, events: Vec<egui::Event>| -> Action {
+            let mut input = egui::RawInput::default();
+            input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
+            input.events = events;
+            let mut result = Action::None;
+            let mut output = ctx.run_ui(input, |ui| {
+                let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
+                let down = response.is_pointer_button_down_on();
+                let pressed = down && !was_down;
+                was_down = down;
+                let click = if pressed {
+                    response.interact_pointer_pos().or_else(|| response.hover_pos())
+                } else {
+                    None
+                };
+                result = draw(&painter, response.rect, &shared, -18.0, MODE_VU, click);
+            });
+            output.textures_delta.clear();
+            result
+        };
+        let move_event = vec![egui::Event::PointerMoved(pos)];
+        let press = vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }];
+        let release = vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }];
+        vec![
+            frame(&ctx, move_event),
+            frame(&ctx, press),
+            frame(&ctx, release),
+            frame(&ctx, vec![]),
+        ]
+    }
+
+    #[test]
+    fn one_press_on_a_mode_button_asks_for_that_mode() {
+        let actions = actions_over_a_click(Pos2::new(659.0, 137.0));
+        assert_eq!(actions[1], Action::Mode(2), "the press frame should select RMS: {actions:?}");
+        // Exactly one action per press: no double step from the release.
+        assert_eq!(actions.iter().filter(|a| **a != Action::None).count(), 1, "{actions:?}");
+    }
+
+    #[test]
+    fn one_press_on_a_calibration_button_steps_once() {
+        let actions = actions_over_a_click(Pos2::new(589.0, 172.0));
+        assert_eq!(actions[1], Action::Calibration(-19.0), "{actions:?}");
+        assert_eq!(actions.iter().filter(|a| **a != Action::None).count(), 1, "{actions:?}");
     }
 }

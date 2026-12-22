@@ -82,6 +82,12 @@ jobs:
             echo "no $notes: write the release notes for this version, commit them, and re-tag"
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" yazata-meter.lunaaddon \
-            --title "Yazata's Meter ${version}" \
-            --notes-file "$notes"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists: updating notes and asset"
+            gh release edit "$GITHUB_REF_NAME" --title "Yazata's Meter ${version}" --notes-file "$notes"
+            gh release upload "$GITHUB_REF_NAME" yazata-meter.lunaaddon --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" yazata-meter.lunaaddon \
+              --title "Yazata's Meter ${version}" \
+              --notes-file "$notes"
+          fi

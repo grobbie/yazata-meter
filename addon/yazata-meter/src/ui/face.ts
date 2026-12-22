@@ -16,16 +16,25 @@ import { scaleMarkGeometry } from '../logic';
 /** SVG user-space geometry, all in one place so the drawing reads like the instrument. */
 const VIEW = { width: 240, height: 222 };
 const CARD = { x: 8, y: 8, width: 224, height: 206, radius: 12 };
+/** The cream face inside the aluminium frame: everything drawn is kept inside this. */
+const FACE_INSET = 7;
 const PIVOT = { x: 120, y: 194 };
-const TICK_OUTER = 152;
-const TICK_INNER_MAJOR = 134;
-const TICK_INNER_MINOR = 143;
+// The radii are bounded by the frame, not chosen for looks: from this pivot the nearest edge of
+// the face is 105 units away, and the extremes of the sweep are at ±45°, so nothing may reach past
+// 105 * cos(45°) ≈ 148 units or it leaves the card. Ticks, numerals and the needle all sit inside
+// that, with the needle overshooting the scale slightly as a real one does.
+const TICK_OUTER = 132;
+const TICK_INNER_MAJOR = 116;
+const TICK_INNER_MINOR = 125;
 // Numerals sit at two radii and alternate, which is how a real VU face fits "-3 -2 -1 0 +1 +2 +3"
 // into the crowded top of the scale without the numbers touching.
-const NUMERAL_RADIUS_NEAR = 112;
-const NUMERAL_RADIUS_FAR = 128;
-const LABEL_POSITION = { x: 30, y: 200 };
-const NEEDLE_LENGTH = 160;
+const NUMERAL_RADIUS_NEAR = 96;
+const NUMERAL_RADIUS_FAR = 109;
+const RED_BAND_RADIUS = TICK_OUTER + 5;
+const LABEL_POSITION = { x: 30, y: 190 };
+/** Where "VU" is printed, in the space above the top of the scale, as a VU meter has it. */
+const VU_POSITION = { x: 120, y: 54 };
+const NEEDLE_LENGTH = 141;
 const SWEEP_DEG = 90; // -45 .. +45, from the bottom of the scale to the top
 const MIN_DEG = -45;
 
@@ -36,6 +45,30 @@ const pointAt = (fraction: number, radius: number): { x: number; y: number } => 
     y: PIVOT.y - radius * Math.cos(degrees),
   };
 };
+
+/**
+ * The face's drawing parameters, exported so that "does it fit inside the frame" is a test rather
+ * than a judgement call. `tests/face-geometry.test.ts` walks the whole sweep with these.
+ */
+export const FACE_GEOMETRY = {
+  view: VIEW,
+  card: CARD,
+  faceInset: FACE_INSET,
+  pivot: PIVOT,
+  tickOuter: TICK_OUTER,
+  tickInnerMajor: TICK_INNER_MAJOR,
+  tickInnerMinor: TICK_INNER_MINOR,
+  numeralNear: NUMERAL_RADIUS_NEAR,
+  numeralFar: NUMERAL_RADIUS_FAR,
+  redBandRadius: RED_BAND_RADIUS,
+  needleLength: NEEDLE_LENGTH,
+  labelPosition: LABEL_POSITION,
+  vuPosition: VU_POSITION,
+  sweepDeg: SWEEP_DEG,
+  minDeg: MIN_DEG,
+  /** A point on the face, so a test can check the drawing rather than a copy of its numbers. */
+  pointAt,
+} as const;
 
 /** An arc path between two needle fractions at one radius. */
 const arcPath = (fromFraction: number, toFraction: number, radius: number): string => {
@@ -89,7 +122,7 @@ export function createVuFace(label: string, core: MeterCore): VuFace {
     })
     .join('');
 
-  const redBand = `<path class="red-band" d="${arcPath(deflectionOf(core.redBand.from), deflectionOf(core.redBand.to), TICK_OUTER + 5)}"/>`;
+  const redBand = `<path class="red-band" d="${arcPath(deflectionOf(core.redBand.from), deflectionOf(core.redBand.to), RED_BAND_RADIUS)}"/>`;
   const scaleArc = `<path class="scale-arc" d="${arcPath(0, 1, TICK_OUTER)}"/>`;
 
   const markup = `
@@ -115,16 +148,18 @@ export function createVuFace(label: string, core: MeterCore): VuFace {
 
   <rect x="${CARD.x}" y="${CARD.y}" width="${CARD.width}" height="${CARD.height}" rx="${CARD.radius}"
         fill="url(#alu-${label})" stroke="#5f5f5c" stroke-width="1"/>
-  <rect x="${CARD.x + 7}" y="${CARD.y + 7}" width="${CARD.width - 14}" height="${CARD.height - 14}" rx="8"
+  <rect x="${CARD.x + FACE_INSET}" y="${CARD.y + FACE_INSET}" width="${CARD.width - 2 * FACE_INSET}"
+        height="${CARD.height - 2 * FACE_INSET}" rx="8"
         fill="url(#card-${label})" stroke="#8a8272" stroke-width="0.8"/>
-  <rect class="lamp" x="${CARD.x + 7}" y="${CARD.y + 7}" width="${CARD.width - 14}" height="${CARD.height - 14}"
-        rx="8" fill="url(#lamp-${label})" opacity="0"/>
+  <rect class="lamp" x="${CARD.x + FACE_INSET}" y="${CARD.y + FACE_INSET}" width="${CARD.width - 2 * FACE_INSET}"
+        height="${CARD.height - 2 * FACE_INSET}" rx="8" fill="url(#lamp-${label})" opacity="0"/>
   <g class="scale">
     ${minorTicks.join('')}
     ${scaleArc}
     ${redBand}
     ${majorTicks}
   </g>
+  <text class="vu-mark" x="${VU_POSITION.x}" y="${VU_POSITION.y}" text-anchor="middle">VU</text>
   <text class="face-label" x="${LABEL_POSITION.x}" y="${LABEL_POSITION.y}" text-anchor="start">${label}</text>
   <g class="needle">
     <line class="needle-body" x1="${PIVOT.x}" y1="${PIVOT.y}"

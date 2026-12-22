@@ -676,6 +676,22 @@ fn draw_face(painter: &Painter, frame: Rect, scale: f32, vu_db: f32, over: bool,
     let body_end = pivot + direction * (length * (1.0 - NEEDLE_TIP_FRACTION));
     let tip = pivot + direction * length;
     let tail = pivot - direction * (radius * 0.16);
+
+    // A drop shadow under the needle to lift it off the dial: two soft passes, a wide faint one
+    // and a tighter darker one, offset down-right.
+    for (spread, alpha, offset) in [(0.9_f32, 30_u8, 1.0_f32), (0.3, 58, 0.55)] {
+        let shift = Vec2::new(1.6, 2.2) * scale * offset;
+        let shadow = Color32::from_rgba_unmultiplied(0, 0, 0, alpha);
+        painter.line_segment(
+            [tail + shift, body_end + shift],
+            Stroke::new((1.9 + spread) * scale, shadow),
+        );
+        painter.line_segment(
+            [body_end + shift, tip + shift],
+            Stroke::new((2.6 + spread) * scale, shadow),
+        );
+    }
+
     painter.line_segment([tail, body_end], Stroke::new(1.9 * scale, INK));
     let tip_colour = if over { Color32::from_rgb(255, 90, 80) } else { RED };
     painter.line_segment([body_end, tip], Stroke::new(2.6 * scale, tip_colour));
@@ -1038,6 +1054,32 @@ mod tests {
             display.follow(&shared, 0.016);
         }
         assert!(display.vu[0] > -20.0 && display.vu[0] < 0.5, "{}", display.vu[0]);
+    }
+
+    #[test]
+    fn the_needle_has_a_drop_shadow() {
+        let shared = Shared::default();
+        shared.vu_db[0].store(0.0, Ordering::Relaxed);
+        shared.vu_db[1].store(0.0, Ordering::Relaxed);
+        let ctx = test_ctx();
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
+        let mut output = ctx.run_ui(input, |ui| {
+            let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
+            draw(&painter, response.rect, &shared, &Display::snap(&shared), -18.0, MODE_VU, None);
+        });
+        output.textures_delta.clear();
+        let mut shadows = 0;
+        for clipped in output.shapes {
+            if let egui::Shape::LineSegment { points, stroke } = clipped.shape {
+                let c = stroke.color;
+                if points[0].x < 500.0 && c.a() < 255 && c.r() == 0 && c.g() == 0 && c.b() == 0 {
+                    shadows += 1;
+                }
+            }
+        }
+        // Two passes x (body + tip) x two faces.
+        assert_eq!(shadows, 8, "expected 8 shadow strokes, got {shadows}");
     }
 
     #[test]

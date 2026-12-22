@@ -21,6 +21,7 @@ resources="$root/tools/pkg-resources"
 dist="$root/dist"
 profile="${NOTARY_PROFILE:-yazata}"
 pkg="$dist/Yazata-Meter-$version.pkg"
+zip="$dist/Yazata-Meter-$version-macOS.zip"
 
 find_identity() {
     security find-identity -v 2>/dev/null | grep -F "$1" | head -1 | sed -E 's/^[[:space:]]*[0-9]+[[:space:]]+([0-9A-F]{40})[[:space:]]+"(.*)"/\2/' || true
@@ -68,6 +69,16 @@ else
     echo "!! UNSIGNED installer — users must approve it once in System Settings > Privacy & Security > Open Anyway"
 fi
 
+echo "== building the zip: $zip"
+zipstage="$(mktemp -d)"
+mkdir -p "$zipstage/Yazata-Meter-$version/Plug-Ins/VST3" "$zipstage/Yazata-Meter-$version/Plug-Ins/CLAP"
+cp -R "$stage/Library/Audio/Plug-Ins/VST3/yazata-meter-vst3.vst3" "$zipstage/Yazata-Meter-$version/Plug-Ins/VST3/"
+cp -R "$stage/Library/Audio/Plug-Ins/CLAP/yazata-meter-vst3.clap" "$zipstage/Yazata-Meter-$version/Plug-Ins/CLAP/"
+cp "$resources/INSTALL.txt" "$zipstage/Yazata-Meter-$version/INSTALL.txt"
+rm -f "$zip"
+(cd "$zipstage" && zip -qr -X "$zip" "Yazata-Meter-$version")
+rm -rf "$zipstage"
+
 if [ "$signed" = yes ] && [ -n "$installer_identity" ]; then
     echo "== notarising (profile: $profile)"
     if xcrun notarytool submit "$pkg" --keychain-profile "$profile" --wait; then
@@ -82,3 +93,4 @@ if [ "$signed" = yes ] && [ -n "$installer_identity" ]; then
 else
     echo "== done (UNSIGNED): $pkg"
 fi
+echo "== done: $pkg and $zip"

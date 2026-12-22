@@ -1,0 +1,162 @@
+# Builds the VST3/CLAP plugin for macOS (universal), Linux (x86_64, aarch64) and Windows (x64,
+# arm64), and attaches the packages to the GitHub release on a version tag.
+#
+# The Add-On release (release.yml) creates the release itself; these jobs run in parallel and wait
+# for it (tools/attach-release.sh). On workflow_dispatch the packages are uploaded as workflow
+# artefacts only.
+#
+# macOS:   tools/sign-and-package.sh -> unsigned .pkg (signed if Developer ID certs are in the
+#          keychain) + macOS zip, via the nice-plug bundler (universal).
+# Linux:   cross (Docker) for both architectures; VST3 bundle as Contents/<arch>-linux/*.so.
+# Windows: the MSVC toolchain natively on windows-latest; VST3 as Contents/<arch>-win/*.vst3,
+#          CLAP as a .clap DLL.
+#
+# No secrets are required: without Developer ID certificates the macOS packages are unsigned and
+# the release notes say how users allow them.
+
+name: Plugin release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          components: clippy
+
+      - name: Test the plugin crate
+        working-directory: vst3
+        run: |
+          cargo test --lib
+          cargo clippy --lib -- -D warnings
+
+      - name: Install the bundler
+        run: cargo install cargo-nice-plug --locked
+
+      - name: Build the universal bundles
+        working-directory: vst3
+        run: cargo nice-plug bundle-universal yazata-meter-vst3 --release
+
+      # Also builds dist/Yazata-Meter-<version>-macOS.zip.
+      - name: Package (.pkg and .zip)
+        run: ./tools/sign-and-package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/*.pkg
+            dist/*-macOS.zip
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/attach-release.sh dist/*.pkg dist/*-macOS.zip
+
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            arch: x86_64
+            vst3-arch: x86_64-linux
+          - target: aarch64-unknown-linux-gnu
+            arch: aarch64
+            vst3-arch: aarch64-linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cross
+        run: cargo install cross --locked
+
+      - name: Build
+        working-directory: vst3
+        run: cross build --release --target ${{ matrix.target }}
+
+      - name: Package
+        run: |
+          version="$(grep -m1 '^version' vst3/Cargo.toml | cut -d'"' -f2)"
+          mkdir -p dist "bundle/Yazata-Meter.vst3/Contents/${{ matrix.vst3-arch }}"
+          cp "vst3/target/${{ matrix.target }}/release/libyazata-meter-vst3.so" \
+             "bundle/Yazata-Meter.vst3/Contents/${{ matrix.vst3-arch }}/yazata-meter-vst3.so"
+          cp "vst3/target/${{ matrix.target }}/release/libyazata-meter-vst3.so" \
+             "bundle/yazata-meter-vst3.clap"
+          tar -czf "dist/Yazata-Meter-${version}-linux-${{ matrix.arch }}.tar.gz" -C bundle .
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/attach-release.sh dist/*.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            arch: x86_64
+            vst3-arch: x86_64-win
+          - target: aarch64-pc-windows-msvc
+            arch: arm64
+            vst3-arch: arm64-win
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build
+        working-directory: vst3
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path vst3/Cargo.toml -Pattern '^version' | Select-Object -First 1).Line.Split('"')[1]
+          $vst3 = "bundle/Yazata-Meter.vst3/Contents/${{ matrix.vst3-arch }}"
+          New-Item -ItemType Directory -Force -Path "dist", $vst3 | Out-Null
+          $dll = "vst3/target/${{ matrix.target }}/release/yazata-meter-vst3.dll"
+          Copy-Item $dll "$vst3/yazata-meter-vst3.vst3"
+          Copy-Item $dll "bundle/yazata-meter-vst3.clap"
+          Compress-Archive -Path "bundle/*" -DestinationPath "dist/Yazata-Meter-$version-windows-${{ matrix.arch }}.zip"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*.zip
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/attach-release.sh dist/*.zip

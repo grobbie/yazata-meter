@@ -249,17 +249,29 @@ pub fn draw(
         draw_face(painter, bar(x, 16.0, 232.0, 250.0), scale, shared.vu(channel), over, label);
     }
 
-    // ---- peak ladder: the live peak per block, not the hold (the hold is only the readout) ---
-    for (index, threshold) in LED_THRESHOLDS_DBFS.iter().enumerate() {
-        let centre = LADDER_BOTTOM_Y - index as f32 * LADDER_PITCH;
-        let lit = shared.peak_now() >= *threshold;
-        let colour = if *threshold >= 0.0 { RED } else if *threshold >= -9.0 { AMBER } else { GREEN };
-        let lit_colour = if over && *threshold >= 0.0 { Color32::from_rgb(255, 90, 80) } else { colour };
-        let colour = if lit { lit_colour } else { darken(colour) };
-        painter.rect_filled(
-            bar(506.0, centre - LADDER_LED_HEIGHT * 0.5, 46.0, LADDER_LED_HEIGHT),
-            CornerRadius::same(2),
-            colour,
+    // ---- peak ladder: two columns, L and R, showing the live peak per block (the hold is only
+    // the readout) ---------------------------------------------------------------------------
+    const LADDER_COLUMN_WIDTH: f32 = 21.0;
+    for (channel, x) in [506.0_f32, 531.0].into_iter().enumerate() {
+        for (index, threshold) in LED_THRESHOLDS_DBFS.iter().enumerate() {
+            let centre = LADDER_BOTTOM_Y - index as f32 * LADDER_PITCH;
+            let lit = shared.peak_now(channel) >= *threshold;
+            let colour = if *threshold >= 0.0 { RED } else if *threshold >= -9.0 { AMBER } else { GREEN };
+            let lit_colour = if over && *threshold >= 0.0 { Color32::from_rgb(255, 90, 80) } else { colour };
+            let colour = if lit { lit_colour } else { darken(colour) };
+            painter.rect_filled(
+                bar(x, centre - LADDER_LED_HEIGHT * 0.5, LADDER_COLUMN_WIDTH, LADDER_LED_HEIGHT),
+                CornerRadius::same(2),
+                colour,
+            );
+        }
+        // The column's channel label above the ladder.
+        painter.text(
+            at(x + LADDER_COLUMN_WIDTH * 0.5, 22.0),
+            Align2::CENTER_CENTER,
+            if channel == 0 { "L" } else { "R" },
+            FontId::monospace(9.0 * scale),
+            Color32::from_rgb(146, 146, 152),
         );
     }
     // The scale: the labelled levels beside their LEDs. Monospace, and the zero is padded by one
@@ -702,7 +714,8 @@ mod tests {
     /// endpoints of every line segment (the needle is the long ink segment across a face).
     fn render(peak_now_db: f32, peak_hold_db: f32, vu_db: f32, mode: i32) -> (usize, Vec<Pos2>) {
         let shared = Shared::default();
-        shared.peak_now_db.store(peak_now_db, Ordering::Relaxed);
+        shared.peak_now_db[0].store(peak_now_db, Ordering::Relaxed);
+        shared.peak_now_db[1].store(peak_now_db, Ordering::Relaxed);
         shared.peak_db.store(peak_hold_db, Ordering::Relaxed);
         shared.rms_db.store(-18.0, Ordering::Relaxed);
         shared.tp_db.store(peak_hold_db, Ordering::Relaxed);
@@ -743,11 +756,41 @@ mod tests {
 
     #[test]
     fn the_ladder_lights_from_the_live_peak() {
-        // 18 LEDs, -48..+3 in 3 dB steps. -18 lights -48..-18: 11 LEDs.
-        assert_eq!(render(-18.0, -18.0, 0.0, MODE_VU).0, 11, "peak -18 dBFS should light 11 LEDs");
-        assert_eq!(render(0.0, 0.0, 0.0, MODE_VU).0, 17, "peak 0 dBFS should light 17 LEDs");
-        assert_eq!(render(3.0, 3.0, 0.0, MODE_VU).0, 18, "peak +3 dBFS should light all 18");
+        // 18 LEDs per column, two columns, -48..+3 in 3 dB steps. -18 lights -48..-18: 11 each.
+        assert_eq!(render(-18.0, -18.0, 0.0, MODE_VU).0, 22, "peak -18 dBFS should light 2 x 11 LEDs");
+        assert_eq!(render(0.0, 0.0, 0.0, MODE_VU).0, 34, "peak 0 dBFS should light 2 x 17 LEDs");
+        assert_eq!(render(3.0, 3.0, 0.0, MODE_VU).0, 36, "peak +3 dBFS should light both columns");
         assert_eq!(render(-120.0, -120.0, -40.0, MODE_VU).0, 0, "silence should light none");
+    }
+
+    #[test]
+    fn the_ladder_columns_are_independent() {
+        let lit = |left: f32, right: f32| {
+            let shared = Shared::default();
+            shared.peak_now_db[0].store(left, Ordering::Relaxed);
+            shared.peak_now_db[1].store(right, Ordering::Relaxed);
+            shared.vu_db[0].store(-40.0, Ordering::Relaxed);
+            shared.vu_db[1].store(-40.0, Ordering::Relaxed);
+            let ctx = test_ctx();
+            let mut input = egui::RawInput::default();
+            input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
+            let mut output = ctx.run_ui(input, |ui| {
+                let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
+                draw(&painter, response.rect, &shared, -18.0, MODE_VU, None);
+            });
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .filter(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect) => [GREEN, AMBER, RED].contains(&rect.fill),
+                    _ => false,
+                })
+                .count()
+        };
+        assert_eq!(lit(0.0, -120.0), 17, "only the left column should light");
+        assert_eq!(lit(-120.0, 0.0), 17, "only the right column should light");
+        assert_eq!(lit(0.0, 0.0), 34, "both columns light together");
     }
 
     #[test]
@@ -778,7 +821,8 @@ mod tests {
     /// Count the lit (full-opacity orange) seven-segment lines in the readout.
     fn lit_segments(peak_now_db: f32, peak_hold_db: f32, vu_db: f32, mode: i32) -> usize {
         let shared = Shared::default();
-        shared.peak_now_db.store(peak_now_db, Ordering::Relaxed);
+        shared.peak_now_db[0].store(peak_now_db, Ordering::Relaxed);
+        shared.peak_now_db[1].store(peak_now_db, Ordering::Relaxed);
         shared.peak_db.store(peak_hold_db, Ordering::Relaxed);
         shared.rms_db.store(-18.0, Ordering::Relaxed);
         shared.tp_db.store(peak_hold_db, Ordering::Relaxed);
@@ -914,8 +958,8 @@ mod tests {
         let texts = texts_of(&Shared::default(), MODE_VU);
         let count = |needle: &str| texts.iter().filter(|(t, _)| t == needle).count();
         assert_eq!(count("Yazata"), 2, "one signature per face: {texts:?}");
-        assert_eq!(count("L"), 1, "one L label: {texts:?}");
-        assert_eq!(count("R"), 1, "one R label: {texts:?}");
+        assert_eq!(count("L"), 2, "one L on the dial and one over the left ladder column: {texts:?}");
+        assert_eq!(count("R"), 2, "one R on the dial and one over the right ladder column: {texts:?}");
         let colour_of = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, c)| *c);
         // +1, +2, +3 are red; -3 is ink; 0 is red (the red band starts at 0).
         assert_eq!(colour_of("+1"), Some(Some(Color32::from_rgb(0x8e, 0x1f, 0x1f))), "{texts:?}");

@@ -42,7 +42,7 @@ pub struct Shared {
     /// Sample peak hold, dBFS. The readout's PK value; cleared by reset.
     pub(crate) peak_db: AtomicF32,
     /// The live sample peak of the last block, dBFS. What the LED ladder shows.
-    pub(crate) peak_now_db: AtomicF32,
+    pub(crate) peak_now_db: [AtomicF32; METERED_CHANNELS],
     /// True-peak hold, dBTP.
     pub(crate) tp_db: AtomicF32,
     /// Held value has passed full scale.
@@ -57,7 +57,7 @@ impl Default for Shared {
             vu_db: [AtomicF32::new(-120.0), AtomicF32::new(-120.0)],
             rms_db: AtomicF32::new(-120.0),
             peak_db: AtomicF32::new(-120.0),
-            peak_now_db: AtomicF32::new(-120.0),
+            peak_now_db: [AtomicF32::new(-120.0), AtomicF32::new(-120.0)],
             tp_db: AtomicF32::new(-120.0),
             over: AtomicBool::new(false),
             reset: AtomicBool::new(false),
@@ -75,8 +75,8 @@ impl Shared {
     pub fn peak(&self) -> f32 {
         self.peak_db.load(Ordering::Relaxed)
     }
-    pub fn peak_now(&self) -> f32 {
-        self.peak_now_db.load(Ordering::Relaxed)
+    pub fn peak_now(&self, channel: usize) -> f32 {
+        self.peak_now_db[channel.min(METERED_CHANNELS - 1)].load(Ordering::Relaxed)
     }
     pub fn true_peak(&self) -> f32 {
         self.tp_db.load(Ordering::Relaxed)
@@ -93,8 +93,9 @@ struct Metering {
     rms: RmsDetector,
     true_peak: TruePeakMeter,
     peak_hold: [f32; METERED_CHANNELS],
-    /// The sample peak of the last block processed — the live peak, as opposed to the hold.
-    peak_now: f32,
+    /// The sample peak of the last block processed, per channel — the live peak, as opposed to
+    /// the hold. A mono signal is mirrored into the second slot so both ladder columns show it.
+    peak_now: [f32; METERED_CHANNELS],
 }
 
 impl Metering {
@@ -107,7 +108,7 @@ impl Metering {
             rms: RmsDetector::new(sample_rate, channels),
             true_peak: TruePeakMeter::new(channels, rate),
             peak_hold: [0.0; METERED_CHANNELS],
-            peak_now: 0.0,
+            peak_now: [0.0; METERED_CHANNELS],
         }
     }
 
@@ -116,7 +117,7 @@ impl Metering {
         self.rms.reset();
         self.true_peak.reset();
         self.peak_hold = [0.0; METERED_CHANNELS];
-        self.peak_now = 0.0;
+        self.peak_now = [0.0; METERED_CHANNELS];
     }
 
     /// Read the block, publish, write nothing. Returns whether the block was read.
@@ -125,7 +126,7 @@ impl Metering {
         if channels == 0 || frames == 0 {
             return false;
         }
-        let mut block_peak = 0.0_f32;
+        self.peak_now = [0.0; METERED_CHANNELS];
         for (index, slice) in slices.iter().take(channels).enumerate() {
             self.vu.process(index, slice);
             self.rms.process(index, slice);
@@ -136,14 +137,15 @@ impl Metering {
                     sample_peak = magnitude;
                 }
             }
-            if sample_peak > block_peak {
-                block_peak = sample_peak;
-            }
+            self.peak_now[index] = sample_peak;
             if sample_peak > self.peak_hold[index] {
                 self.peak_hold[index] = sample_peak;
             }
         }
-        self.peak_now = block_peak;
+        if channels == 1 {
+            // Mono: show it on both ladder columns rather than leaving R dark.
+            self.peak_now[1] = self.peak_now[0];
+        }
 
         // True peak wants interleaved data; chunk it through a fixed stack buffer.
         let mut interleaved = [0.0_f32; CHUNK_FRAMES * METERED_CHANNELS];
@@ -287,9 +289,9 @@ impl Plugin for YazataMeter {
             .fold(0.0_f32, f32::max);
         let peak_db = scale::linear_to_dbfs(peak);
         self.shared.peak_db.store(peak_db, Ordering::Relaxed);
-        self.shared
-            .peak_now_db
-            .store(scale::linear_to_dbfs(self.metering.peak_now), Ordering::Relaxed);
+        for (channel, slot) in self.shared.peak_now_db.iter().enumerate() {
+            slot.store(scale::linear_to_dbfs(self.metering.peak_now[channel]), Ordering::Relaxed);
+        }
         self.shared.tp_db.store(self.metering.true_peak.peak_dbtp(), Ordering::Relaxed);
         if peak_db >= 0.0 || self.metering.true_peak.peak_dbtp() >= 0.0 {
             self.shared.over.store(true, Ordering::Relaxed);
@@ -308,7 +310,9 @@ impl YazataMeter {
         }
         self.shared.rms_db.store(-120.0, Ordering::Relaxed);
         self.shared.peak_db.store(-120.0, Ordering::Relaxed);
-        self.shared.peak_now_db.store(-120.0, Ordering::Relaxed);
+        for slot in self.shared.peak_now_db.iter() {
+            slot.store(-120.0, Ordering::Relaxed);
+        }
         self.shared.tp_db.store(-120.0, Ordering::Relaxed);
         self.shared.over.store(false, Ordering::Relaxed);
     }

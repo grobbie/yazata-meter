@@ -2,7 +2,7 @@
     "package_name": "Yazata's Meter",
     "id": "com.grobbie.yazatameter",
     "title": "Yazata's Meter",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "manufacturer": "Yazata",
     "contact": "rob@wildstareurope.com",
     "description": "Master-bus VU and peak metering for LUNA: a vintage stereo VU calibrated to a selectable reference (-10 to -22 dBFS, default -18) and an LED peak display with an orange 7-segment readout that holds its maximum and resets on click. PK is live from LUNA's master meter. TP is true peak (ITU-R BS.1770-4) and is measured on demand, because no Add On can analyse audio live: SCAN TRUE PK renders the main bus offline, writes the render to a scratch WAV in the system temp folder (the SDK cannot delete files, so nothing is left in your session package), measures it, and shows the result held. VU calibration is derived from LUNA's meter scale as measured on 3.1.3. By Yazata, yazata.be.",

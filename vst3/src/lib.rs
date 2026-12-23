@@ -37,6 +37,8 @@ const CHUNK_FRAMES: usize = 128;
 pub struct Shared {
     /// VU reading per metered channel, in dB relative to 0 VU.
     pub(crate) vu_db: [AtomicF32; METERED_CHANNELS],
+    /// Held maximum VU reading (the loudest of the metered channels), in dB relative to 0 VU.
+    pub(crate) vu_max_db: AtomicF32,
     /// True RMS of the loudest metered channel, dBFS.
     pub(crate) rms_db: AtomicF32,
     /// Sample peak hold, dBFS. The readout's PK value; cleared by reset.
@@ -55,6 +57,7 @@ impl Default for Shared {
     fn default() -> Self {
         Self {
             vu_db: [AtomicF32::new(-120.0), AtomicF32::new(-120.0)],
+            vu_max_db: AtomicF32::new(-120.0),
             rms_db: AtomicF32::new(-120.0),
             peak_db: AtomicF32::new(-120.0),
             peak_now_db: [AtomicF32::new(-120.0), AtomicF32::new(-120.0)],
@@ -68,6 +71,9 @@ impl Default for Shared {
 impl Shared {
     pub fn vu(&self, channel: usize) -> f32 {
         self.vu_db[channel.min(METERED_CHANNELS - 1)].load(Ordering::Relaxed)
+    }
+    pub fn vu_max(&self) -> f32 {
+        self.vu_max_db.load(Ordering::Relaxed)
     }
     pub fn rms(&self) -> f32 {
         self.rms_db.load(Ordering::Relaxed)
@@ -83,6 +89,14 @@ impl Shared {
     }
     pub fn over(&self) -> bool {
         self.over.load(Ordering::Relaxed)
+    }
+}
+
+/// Keep the highest VU reading seen since the last reset. The reading is in dB relative to
+/// 0 VU; silence reads -inf and the reset value is -120.0, so a quiet block never lowers the hold.
+fn publish_vu_max(shared: &Shared, reading: f32) {
+    if reading > shared.vu_max_db.load(Ordering::Relaxed) {
+        shared.vu_max_db.store(reading, Ordering::Relaxed);
     }
 }
 
@@ -290,9 +304,13 @@ impl Plugin for YazataMeter {
         let calibration = self.params.calibration_dbfs.value();
         self.metering.process(slices, frames);
 
+        let mut vu_max = f32::NEG_INFINITY;
         for (channel, slot) in self.shared.vu_db.iter().enumerate() {
-            slot.store(self.metering.vu.vu(channel, calibration), Ordering::Relaxed);
+            let vu = self.metering.vu.vu(channel, calibration);
+            slot.store(vu, Ordering::Relaxed);
+            vu_max = vu_max.max(vu);
         }
+        publish_vu_max(&self.shared, vu_max);
         let rms = (0..self.metering.channels)
             .map(|channel| self.metering.rms.rms_dbfs(channel))
             .fold(f32::NEG_INFINITY, f32::max);
@@ -324,6 +342,7 @@ impl YazataMeter {
         for slot in self.shared.vu_db.iter() {
             slot.store(-120.0, Ordering::Relaxed);
         }
+        self.shared.vu_max_db.store(-120.0, Ordering::Relaxed);
         self.shared.rms_db.store(-120.0, Ordering::Relaxed);
         self.shared.peak_db.store(-120.0, Ordering::Relaxed);
         for slot in self.shared.peak_now_db.iter() {
@@ -368,11 +387,12 @@ mod tests {
             .collect()
     }
 
-    /// The Metereing path on a reference sine: VU at 0, RMS at -18, peak and true peak at -15.
+    /// The Metereing path on a reference sine: a sine peaking at -18 dBFS (the dBFS-of-a-sine
+    /// convention the VU reference uses) reads 0 VU, RMS -21.01 and peak and true peak -18.
     #[test]
     fn the_metering_path_reads_a_reference_sine_correctly() {
         let mut metering = Metering::new(48_000.0, 2);
-        let amplitude = 10.0_f32.powf(-18.0 / 20.0) * std::f32::consts::SQRT_2;
+        let amplitude = 10.0_f32.powf(-18.0 / 20.0);
         let mut left = sine(amplitude, 1_000.0, 48_000.0, 48_000);
         let mut right = left.clone();
         let frames = left.len();
@@ -382,11 +402,11 @@ mod tests {
         let vu = metering.vu.vu(0, -18.0);
         assert!(vu.abs() < 0.05, "vu {vu}");
         let rms = metering.rms.rms_dbfs(0);
-        assert!((rms + 18.0).abs() < 0.05, "rms {rms}");
+        assert!((rms + 21.01).abs() < 0.05, "rms {rms}");
         let peak_db = scale::linear_to_dbfs(metering.peak_hold[0]);
-        assert!((peak_db + 15.05).abs() < 0.2, "peak {peak_db}");
+        assert!((peak_db + 18.0).abs() < 0.2, "peak {peak_db}");
         let tp = metering.true_peak.peak_dbtp();
-        assert!((tp + 15.05).abs() < 0.3, "tp {tp}");
+        assert!((tp + 18.0).abs() < 0.3, "tp {tp}");
     }
 
     /// On a mono track the host hands us one channel; the face still has two needles, so both
@@ -394,7 +414,7 @@ mod tests {
     #[test]
     fn a_mono_block_moves_both_needles_and_ladder_columns() {
         let mut metering = Metering::new(48_000.0, 1);
-        let amplitude = 10.0_f32.powf(-18.0 / 20.0) * std::f32::consts::SQRT_2;
+        let amplitude = 10.0_f32.powf(-18.0 / 20.0);
         let mut mono = sine(amplitude, 1_000.0, 48_000.0, 48_000);
         let frames = mono.len();
         let mut slices = [mono.as_mut_slice()];
@@ -408,8 +428,21 @@ mod tests {
         assert_eq!(metering.peak_hold[0], metering.peak_hold[1]);
         let rms_left = metering.rms.rms_dbfs(0);
         let rms_right = metering.rms.rms_dbfs(1);
-        assert!((rms_left + 18.0).abs() < 0.05, "rms left {rms_left}");
+        assert!((rms_left + 21.01).abs() < 0.05, "rms left {rms_left}");
         assert_eq!(rms_left, rms_right, "mono: the right RMS must read the same as the left");
+    }
+
+    #[test]
+    fn the_vu_max_hold_keeps_the_loudest_reading_until_reset() {
+        let shared = Shared::default();
+        publish_vu_max(&shared, -3.0);
+        publish_vu_max(&shared, 2.5);
+        publish_vu_max(&shared, -40.0);
+        assert_eq!(shared.vu_max(), 2.5);
+        publish_vu_max(&shared, f32::NEG_INFINITY);
+        assert_eq!(shared.vu_max(), 2.5, "silence never lowers the hold");
+        shared.vu_max_db.store(-120.0, Ordering::Relaxed); // what publish_reset does
+        assert_eq!(shared.vu_max(), -120.0);
     }
 
     #[test]

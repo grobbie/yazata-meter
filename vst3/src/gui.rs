@@ -29,6 +29,8 @@ pub const MODE_VU: i32 = 0;
 pub const MODE_PK: i32 = 1;
 pub const MODE_RMS: i32 = 2;
 pub const MODE_TP: i32 = 3;
+/// The highest VU deflection since the last reset, dB relative to 0 VU.
+pub const MODE_VU_MAX: i32 = 4;
 
 const BG: Color32 = Color32::from_rgb(24, 24, 28);
 /// The panel's own background: a dark anodised version of the frame's sheen — lightest at the
@@ -237,7 +239,7 @@ impl NiceEguiApp for MeterGui {
 
         match action {
             Action::None => {}
-            Action::Mode(mode) => *self.params.mode.lock() = mode.clamp(MODE_VU, MODE_TP),
+            Action::Mode(mode) => *self.params.mode.lock() = mode.clamp(MODE_VU, MODE_VU_MAX),
             Action::Calibration(next) => {
                 let next = yazata_meter_core::scale::clamp_calibration_dbfs(next);
                 setter.begin_set_parameter(&self.params.calibration_dbfs);
@@ -366,6 +368,7 @@ pub fn draw(
         MODE_TP => (shared.true_peak(), "dBTP"),
         MODE_RMS => (shared.rms(), "dBFS"),
         MODE_PK => (shared.peak(), "dBFS"),
+        MODE_VU_MAX => (shared.vu_max(), "VU max"),
         _ => (shared.vu(0).max(shared.vu(1)), "VU"),
     };
     let readout = bar(576.0, 58.0, 132.0, 62.0);
@@ -382,9 +385,9 @@ pub fn draw(
 
     // ---- mode row --------------------------------------------------------------------------
     let mut action = Action::None;
-    for (index, label) in ["VU", "PK", "RMS", "TP"].into_iter().enumerate() {
-        let x = 576.0 + index as f32 * 34.0;
-        let button = bar(x, 126.0, 30.0, 22.0);
+    for (index, label) in ["VU", "PK", "RMS", "TP", "MAX"].into_iter().enumerate() {
+        let x = 576.0 + index as f32 * 27.0;
+        let button = bar(x, 126.0, 24.0, 22.0);
         let active = index as i32 == mode;
         painter.rect_filled(
             button,
@@ -395,7 +398,7 @@ pub fn draw(
             button.center(),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(10.0 * scale),
+            FontId::proportional(9.0 * scale),
             if active { ORANGE } else { Color32::from_rgb(150, 150, 156) },
         );
         if hit(button) {
@@ -847,6 +850,7 @@ mod tests {
         shared.tp_db.store(peak_hold_db, Ordering::Relaxed);
         shared.vu_db[0].store(vu_db, Ordering::Relaxed);
         shared.vu_db[1].store(vu_db, Ordering::Relaxed);
+        shared.vu_max_db.store(vu_db, Ordering::Relaxed);
 
         let ctx = test_ctx();
         let mut input = egui::RawInput::default();
@@ -954,6 +958,7 @@ mod tests {
         shared.tp_db.store(peak_hold_db, Ordering::Relaxed);
         shared.vu_db[0].store(vu_db, Ordering::Relaxed);
         shared.vu_db[1].store(vu_db, Ordering::Relaxed);
+        shared.vu_max_db.store(vu_db, Ordering::Relaxed);
         let ctx = test_ctx();
         let mut input = egui::RawInput::default();
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(WIDTH, HEIGHT)));
@@ -1011,7 +1016,8 @@ mod tests {
     fn clicking_the_link_asks_to_open_the_website() {
         assert_eq!(action_for_click(Some(Pos2::new(647.0, 352.0))), Action::OpenWebsite);
         // A click on the mode row is not the link.
-        assert_eq!(action_for_click(Some(Pos2::new(659.0, 137.0))), Action::Mode(2));
+        assert_eq!(action_for_click(Some(Pos2::new(642.0, 137.0))), Action::Mode(2));
+        assert_eq!(action_for_click(Some(Pos2::new(696.0, 137.0))), Action::Mode(4), "MAX button");
         assert_eq!(action_for_click(Some(Pos2::new(642.0, 208.0))), Action::Reset);
         assert_eq!(action_for_click(Some(Pos2::new(589.0, 172.0))), Action::Calibration(-19.0));
         assert_eq!(action_for_click(None), Action::None);
@@ -1066,10 +1072,22 @@ mod tests {
 
     #[test]
     fn one_press_on_a_mode_button_asks_for_that_mode() {
-        let actions = actions_over_a_click(Pos2::new(659.0, 137.0));
+        let actions = actions_over_a_click(Pos2::new(642.0, 137.0));
         assert_eq!(actions[1], Action::Mode(2), "the press frame should select RMS: {actions:?}");
         // Exactly one action per press: no double step from the release.
         assert_eq!(actions.iter().filter(|a| **a != Action::None).count(), 1, "{actions:?}");
+    }
+
+    #[test]
+    fn the_max_mode_shows_the_held_vu_reading_and_its_label() {
+        let texts = texts_of(&Shared::default(), MODE_VU_MAX);
+        assert!(texts.iter().any(|(t, _)| t == "VU max"), "unit label: {texts:?}");
+        // The held value is drawn on the 7-segment display with the same glyphs as the VU reading.
+        assert_eq!(
+            lit_segments(-120.0, -120.0, 0.0, MODE_VU_MAX),
+            lit_segments(-120.0, -120.0, 0.0, MODE_VU),
+            "0.0 should light the same cells in MAX as in VU"
+        );
     }
 
     #[test]

@@ -4,4 +4,4 @@ version = 3
 
 [[package]]
 name = "yazata-meter-core"
-version = "1.0.1"
+version = "1.0.3"

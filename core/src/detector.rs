@@ -130,10 +130,16 @@ impl VuDetector {
     }
 
     /// The VU reading in dB relative to 0 VU: `+SINE_FORM_FACTOR · mean(|x|)` against the
-    /// reference, so a sine of RMS `10^(calibration_dbfs/20)` reads 0.00. Silence reads -∞.
+    /// reference, so a sine of peak amplitude `10^(calibration_dbfs/20)` reads 0.00. Silence
+    /// reads -∞.
+    ///
+    /// The reference level is in the dBFS-of-a-sine sense meters use — the peak amplitude of a
+    /// sine, which AES17 calls 0 dBFS and which is what a reference setting of -18 dBFS means on
+    /// e.g. TBProAudio's mvMeter2 (its manual tabulates a "-18 dBFS Peak" 1 kHz sine reading
+    /// 0 VU at reference -18). A sine at -18 dBFS RMS would sit 3.01 dB above 0 VU.
     pub fn vu(&self, channel: usize, calibration_dbfs: f32) -> f32 {
         let linear = SINE_FORM_FACTOR * self.average(channel);
-        let reference = 10.0_f32.powf(calibration_dbfs / 20.0);
+        let reference = 10.0_f32.powf(calibration_dbfs / 20.0) / std::f32::consts::SQRT_2;
         if linear <= 0.0 || reference <= 0.0 {
             f32::NEG_INFINITY
         } else {
@@ -212,11 +218,11 @@ mod tests {
     use super::*;
 
     const RATE: f32 = 48_000.0;
-    const CAL: f32 = -18.0; // 0 VU = -18 dBFS RMS (a sine)
+    const CAL: f32 = -18.0; // 0 VU = a sine peaking at -18 dBFS (the meters' dBFS convention)
 
-    /// Amplitude of a sine that reads -18 dBFS RMS.
+    /// Peak amplitude of a sine that reads 0 VU at CAL: 10^(-18/20).
     fn reference_sine_amplitude() -> f32 {
-        10.0_f32.powf(CAL / 20.0) * std::f32::consts::SQRT_2
+        10.0_f32.powf(CAL / 20.0)
     }
 
     fn sine(amplitude: f32, hz: f32, samples: usize) -> Vec<f32> {
@@ -241,8 +247,11 @@ mod tests {
     fn a_sine_at_the_reference_reads_zero_vu() {
         let signal = sine(reference_sine_amplitude(), 1_000.0, 48_000 * 2);
         let reading = vu_of(&signal);
-        assert!(reading.abs() < 0.02, "a -18 dBFS RMS sine read {reading} VU");
-        assert!((rms_of(&signal) - CAL).abs() < 0.02, "its RMS read {}", rms_of(&signal));
+        assert!(reading.abs() < 0.02, "a -18 dBFS peak sine read {reading} VU");
+        // ... and its RMS is the reference peak less 3.01 dB: the -3 VU an RMS-referenced meter
+        // would show is exactly that 3 dB.
+        let rms = rms_of(&signal);
+        assert!((rms - (CAL - 3.0103)).abs() < 0.02, "its RMS read {rms}");
     }
 
     /// The defining property of an average-responding meter: a square and a sine with the same RMS
@@ -250,7 +259,8 @@ mod tests {
     /// 20·log10(π/(2√2)) = +0.918 dB above the sine.
     #[test]
     fn a_square_at_the_same_rms_reads_plus_point_nine() {
-        let amplitude = 10.0_f32.powf(CAL / 20.0);
+        // Same RMS as the reference sine: peak amplitude 10^(CAL/20)/√2.
+        let amplitude = 10.0_f32.powf(CAL / 20.0) / std::f32::consts::SQRT_2;
         let square: Vec<f32> = (0..48_000 * 2)
             .map(|i| if (i % 48) < 24 { amplitude } else { -amplitude })
             .collect();
@@ -258,13 +268,18 @@ mod tests {
         let expected = 20.0 * SINE_FORM_FACTOR.log10();
         assert!((reading - expected).abs() < 0.05, "a +0.918 dB square read {reading}");
         // The RMS detector, by contrast, cannot tell them apart.
-        assert!((rms_of(&square) - CAL).abs() < 0.02, "its RMS read {}", rms_of(&square));
+        assert!(
+            (rms_of(&square) - (CAL - 3.0103)).abs() < 0.02,
+            "its RMS read {}",
+            rms_of(&square)
+        );
     }
 
     #[test]
     fn a_sawtooth_reads_the_form_factor_difference() {
-        // Sawtooth amplitude A: mean(|x|) = A/2, RMS = A/√3. At RMS -18 dBFS, A = √3 · ref.
-        let amplitude = 10.0_f32.powf(CAL / 20.0) * 3.0_f32.sqrt();
+        // Sawtooth amplitude A: mean(|x|) = A/2, RMS = A/√3. Give it the reference sine's RMS,
+        // A = √3 · 10^(CAL/20)/√2.
+        let amplitude = 10.0_f32.powf(CAL / 20.0) / std::f32::consts::SQRT_2 * 3.0_f32.sqrt();
         let saw: Vec<f32> = (0..48_000 * 2)
             .map(|i| {
                 let phase = (i as f32 * 1_000.0 / RATE) % 1.0;
@@ -288,9 +303,9 @@ mod tests {
         }
         let vu = vu_of(&pulses);
         let rms = rms_of(&pulses);
-        // The VU reading is in dB relative to 0 VU (the -18 dBFS reference); bring it to dBFS to
-        // compare with the RMS reading.
-        let vu_dbfs = vu + CAL;
+        // The VU reading is in dB relative to 0 VU; 0 VU is an RMS of 10^(CAL/20)/√2, i.e.
+        // CAL - 3.01 dBFS RMS, which brings the reading to dBFS RMS for comparison.
+        let vu_dbfs = vu + CAL - 3.0103;
         assert!(rms > -30.0 && rms < -20.0, "pulse RMS read {rms}");
         assert!(
             rms - vu_dbfs > 20.0,

@@ -104,8 +104,12 @@ impl Metering {
         let rate = sample_rate.clamp(8_000.0, 384_000.0) as u32;
         Self {
             channels,
-            vu: VuDetector::new(sample_rate, channels),
-            rms: RmsDetector::new(sample_rate, channels),
+            // The face always has two needles and two ladder columns, even on a mono track, so
+            // the VU and RMS detectors always carry both channels; `process` mirrors the mono
+            // samples into channel 1. The true-peak meter interprets interleaved data by its
+            // own channel count, so it keeps the host's count.
+            vu: VuDetector::new(sample_rate, METERED_CHANNELS),
+            rms: RmsDetector::new(sample_rate, METERED_CHANNELS),
             true_peak: TruePeakMeter::new(channels, rate),
             peak_hold: [0.0; METERED_CHANNELS],
             peak_now: [0.0; METERED_CHANNELS],
@@ -143,8 +147,14 @@ impl Metering {
             }
         }
         if channels == 1 {
-            // Mono: show it on both ladder columns rather than leaving R dark.
+            // Mono: show it on both ladder columns and on both needles rather than leaving R
+            // dark. The detectors are per-channel state, so R gets the same samples fed to it;
+            // the true-peak meter only needs the samples once.
             self.peak_now[1] = self.peak_now[0];
+            self.peak_hold[1] = self.peak_hold[0];
+            let mono = &slices[0];
+            self.vu.process(1, mono);
+            self.rms.process(1, mono);
         }
 
         // True peak wants interleaved data; chunk it through a fixed stack buffer.
@@ -377,6 +387,29 @@ mod tests {
         assert!((peak_db + 15.05).abs() < 0.2, "peak {peak_db}");
         let tp = metering.true_peak.peak_dbtp();
         assert!((tp + 15.05).abs() < 0.3, "tp {tp}");
+    }
+
+    /// On a mono track the host hands us one channel; the face still has two needles, so both
+    /// must move and the ladder columns must match.
+    #[test]
+    fn a_mono_block_moves_both_needles_and_ladder_columns() {
+        let mut metering = Metering::new(48_000.0, 1);
+        let amplitude = 10.0_f32.powf(-18.0 / 20.0) * std::f32::consts::SQRT_2;
+        let mut mono = sine(amplitude, 1_000.0, 48_000.0, 48_000);
+        let frames = mono.len();
+        let mut slices = [mono.as_mut_slice()];
+        metering.process(&mut slices, frames);
+
+        let left = metering.vu.vu(0, -18.0);
+        let right = metering.vu.vu(1, -18.0);
+        assert!(left.abs() < 0.05, "vu left {left}");
+        assert_eq!(left, right, "mono: the right needle must read the same as the left");
+        assert_eq!(metering.peak_now[0], metering.peak_now[1]);
+        assert_eq!(metering.peak_hold[0], metering.peak_hold[1]);
+        let rms_left = metering.rms.rms_dbfs(0);
+        let rms_right = metering.rms.rms_dbfs(1);
+        assert!((rms_left + 18.0).abs() < 0.05, "rms left {rms_left}");
+        assert_eq!(rms_left, rms_right, "mono: the right RMS must read the same as the left");
     }
 
     #[test]

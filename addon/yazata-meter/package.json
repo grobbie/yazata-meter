@@ -1,7 +1,7 @@
 {
   "name": "yazata_meter",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "description": "Yazata's Meter, a LUNA Add On built with @uaudio/luna-builder-sdk",
   "scripts": {
